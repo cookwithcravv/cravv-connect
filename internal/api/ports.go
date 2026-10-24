@@ -39,7 +39,9 @@ type SharedPort interface {
 
 // DiscoveryPort lists the sessions a paired machine lets this one see.
 type DiscoveryPort interface {
-	Sessions(ctx context.Context, machine string) (ipc.SessionsListResult, error)
+	// Sessions lists them for the shared session ("" for the human); the
+	// machine "local" is this one, without the asking session.
+	Sessions(ctx context.Context, session, machine string) (ipc.SessionsListResult, error)
 }
 
 // LinkPort manages links. sessionID "" means every link (the human's CLI);

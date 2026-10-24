@@ -622,7 +622,7 @@ func TestClaudeSkill(t *testing.T) {
 	if err != nil || string(b) != CravvSkill || !strings.HasPrefix(string(b), "---\nname: cravv\ndescription: ") {
 		t.Fatalf("skill %q %v", b, err)
 	}
-	for _, must := range []string{"session_share", "run_in_background", "check_inbox", "review_pending", "Start the listener again", "connect(", "disconnect(", "machines()", "sessions(machine)", "Never guess a code"} {
+	for _, must := range []string{"session_share", "run_in_background", "check_inbox", "review_pending", "Start the listener again", "connect(", "disconnect(", "machines()", "sessions(machine)", "Never guess a code", `connect("local/<session>"`, `sessions("local")`} {
 		if !strings.Contains(CravvSkill, must) {
 			t.Errorf("skill lacks %q", must)
 		}

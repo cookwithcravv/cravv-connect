@@ -153,6 +153,26 @@ func TestEveryMethodRegisteredWithGate(t *testing.T) {
 	}
 }
 
+// machines lists this machine first, as "local" (its chats can link to
+// each other), then the paired machines; peer.list, the human's device
+// list, has the paired machines only.
+func TestMachinesListsThisMachineFirst(t *testing.T) {
+	h := newHarness(t)
+	c := h.dial(t)
+	var m ipc.PeerListResult
+	if err := c.Call(bg, ipc.MethodMachines, nil, &m); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Peers) != 2 || m.Peers[0].Alias != core.LocalAlias || !m.Peers[0].Local || !m.Peers[0].Online ||
+		m.Peers[0].MachineID != "abcdefghijklmnopqrstuvwxyz" || m.Peers[1].Alias != "gpu-box" || m.Peers[1].Local {
+		t.Fatalf("machines %+v", m.Peers)
+	}
+	var pl ipc.PeerListResult
+	if err := c.Call(bg, ipc.MethodPeerList, nil, &pl); err != nil || len(pl.Peers) != 1 || pl.Peers[0].Alias != "gpu-box" {
+		t.Fatalf("peer.list %+v, %v", pl, err)
+	}
+}
+
 func TestSessionRegisterValidation(t *testing.T) {
 	h := newHarness(t)
 	c := h.dial(t)

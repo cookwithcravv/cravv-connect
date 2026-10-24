@@ -111,6 +111,10 @@ func TestLinkMethodsScopeAndGates(t *testing.T) {
 	if err := human.Call(bg, ipc.MethodSessionsList, ipc.MachineParams{Machine: "gpu-box"}, &sl); err != nil || len(sl.Sessions) != 1 {
 		t.Fatalf("sessions.list %+v, %v", sl, err)
 	}
+	// The listing knows who asks: "local" leaves out the asking chat's own session.
+	if got := lw.last(); got != `sessions "" gpu-box` {
+		t.Fatalf("sessions.list call %q", got)
+	}
 	var lr ipc.ListenResult
 	if err := human.Call(bg, ipc.MethodSessionListen, ipc.SessionListenParams{WakeToken: "w", TimeoutS: 5}, &lr); err != nil || lr.Unread != 2 || lr.Requests != 1 {
 		t.Fatalf("listen %+v, %v", lr, err)

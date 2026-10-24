@@ -125,7 +125,8 @@ func (sessionSetTool) Register(s *mcp.Server, c Caller) {
 type machinesTool struct{}
 
 func (machinesTool) Register(s *mcp.Server, c Caller) {
-	addTool(s, "machines", "List the paired machines (local alias, online, paused). Pairing, pausing and unpairing are for the human (cravv-connect in a terminal).", annRead,
+	addTool(s, "machines", "List the machines: first local (this machine, whose other chats this one can link to), then the paired machines (local alias, online, paused). "+
+		"Pairing, pausing and unpairing are for the human (cravv-connect in a terminal).", annRead,
 		func(ctx context.Context, _ noArgs) (string, error) {
 			return callJSON[ipc.PeerListResult](ctx, c, ipc.MethodMachines, nil)
 		})
@@ -134,11 +135,12 @@ func (machinesTool) Register(s *mcp.Server, c Caller) {
 type sessionsTool struct{}
 
 type machineIn struct {
-	Machine string `json:"machine" jsonschema:"the paired machine's alias"`
+	Machine string `json:"machine" jsonschema:"the paired machine's alias, or local for the other chats on this machine"`
 }
 
 func (sessionsTool) Register(s *mcp.Server, c Caller) {
-	addTool(s, "sessions", "List the sessions a paired machine lets this machine see. Purposes come from the other machine and are wrapped in <remote_message>.", annReadRemote,
+	addTool(s, "sessions", "List the sessions a paired machine lets this machine see, or with machine local the other chats on this machine that shared a session that is not private. "+
+		"Purposes come from the other session and are wrapped in <remote_message>.", annReadRemote,
 		func(ctx context.Context, in machineIn) (string, error) {
 			return callJSON[ipc.SessionsListResult](ctx, c, ipc.MethodSessionsList, ipc.MachineParams{Machine: in.Machine})
 		})
@@ -147,13 +149,14 @@ func (sessionsTool) Register(s *mcp.Server, c Caller) {
 type connectTool struct{}
 
 type connectIn struct {
-	Target     string `json:"target" jsonschema:"machine/session"`
+	Target     string `json:"target" jsonschema:"machine/session, or local/session for another chat on this machine"`
 	Permission string `json:"permission" jsonschema:"what you ask to do there: messages, tasks-ask or tasks-auto"`
 	Note       string `json:"note,omitempty" jsonschema:"shown to the other human, at most 280 characters"`
 }
 
 func (connectTool) Register(s *mcp.Server, c Caller) {
-	addTool(s, "connect", "Ask a session on a paired machine for a link. The human on that machine decides; the link is pending until then.", annSend,
+	addTool(s, "connect", "Ask a session on a paired machine (machine/session), or another chat on this machine (local/<session>), for a link. "+
+		"The human decides in the other session's chat; the link is pending until then.", annSend,
 		func(ctx context.Context, in connectIn) (string, error) {
 			return callJSON[ipc.LinkView](ctx, c, ipc.MethodLinkConnect, ipc.LinkConnectParams{Target: in.Target, Permission: in.Permission, Note: in.Note})
 		})

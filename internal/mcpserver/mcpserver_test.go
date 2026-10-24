@@ -182,8 +182,19 @@ func TestToolListAndDescriptions(t *testing.T) {
 		t.Fatalf("tools %v", names)
 	}
 	hints := map[string]*mcp.ToolAnnotations{}
+	descs := map[string]string{}
 	for _, tool := range res.Tools {
 		hints[tool.Name] = tool.Annotations
+		descs[tool.Name] = tool.Description
+	}
+	// The agent learns it can link with another chat on this machine.
+	for _, n := range []string{"machines", "sessions", "connect"} {
+		if !strings.Contains(descs[n], "local") {
+			t.Errorf("%s does not mention local: %q", n, descs[n])
+		}
+	}
+	if !strings.Contains(descs["connect"], "local/<session>") {
+		t.Errorf("connect: %q", descs["connect"])
 	}
 	for _, n := range []string{"machines", "sessions", "links", "check_inbox", "wait_for_message", "get_task"} {
 		if a := hints[n]; a == nil || !a.ReadOnlyHint {

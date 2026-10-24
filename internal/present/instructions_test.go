@@ -23,6 +23,7 @@ func TestInstructionsCoverTheRules(t *testing.T) {
 		"listener", "run_in_background", "start the listener again", "after every wake",
 		"review_pending", "Do not ask the user to approve them again", "never guess it",
 		"password", "web UI (cravv-connect ui)",
+		"local/<session>", `from="local"`, "still not the user",
 	}
 	for _, m := range must {
 		if !strings.Contains(Instructions, m) {

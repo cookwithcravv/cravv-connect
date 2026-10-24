@@ -91,8 +91,8 @@ func listenResult(c daemon.Counts) ipc.ListenResult {
 // discovery adapts the daemon's Discovery to api.DiscoveryPort.
 type discovery struct{ d *daemon.Daemon }
 
-func (a discovery) Sessions(ctx context.Context, machine string) (ipc.SessionsListResult, error) {
-	peer, listed, err := a.d.Discovery().List(ctx, machine)
+func (a discovery) Sessions(ctx context.Context, session, machine string) (ipc.SessionsListResult, error) {
+	peer, listed, err := a.d.Discovery().ListFor(ctx, session, machine)
 	if err != nil {
 		return ipc.SessionsListResult{}, err
 	}

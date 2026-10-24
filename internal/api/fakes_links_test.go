@@ -104,8 +104,8 @@ func (f fShared) Listen(_ context.Context, token string, timeout time.Duration) 
 
 type fDiscovery struct{ *linkWorld }
 
-func (f fDiscovery) Sessions(_ context.Context, machine string) (ipc.SessionsListResult, error) {
-	f.record("sessions %s", machine)
+func (f fDiscovery) Sessions(_ context.Context, session, machine string) (ipc.SessionsListResult, error) {
+	f.record("sessions %q %s", session, machine)
 	return ipc.SessionsListResult{Machine: machine, Sessions: []ipc.RemoteSessionView{{Name: "trainer", Kind: "live", State: "open"}}}, nil
 }
 
