@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -153,12 +154,20 @@ func (s *memOutbox) Enqueue(_ context.Context, it store.OutboxItem) error {
 	return nil
 }
 
-func (s *memOutbox) Due(_ context.Context, now time.Time, limit int) ([]store.OutboxItem, error) {
+func (s *memOutbox) Due(ctx context.Context, now time.Time, limit int) ([]store.OutboxItem, error) {
+	return s.due(now, limit, func(core.MachineID) bool { return true })
+}
+
+func (s *memOutbox) DueTo(_ context.Context, now time.Time, to []core.MachineID, limit int) ([]store.OutboxItem, error) {
+	return s.due(now, limit, func(m core.MachineID) bool { return slices.Contains(to, m) })
+}
+
+func (s *memOutbox) due(now time.Time, limit int, match func(core.MachineID) bool) ([]store.OutboxItem, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []store.OutboxItem
 	for _, it := range s.m {
-		if it.Status == store.OutboxPending && !it.NextAttempt.After(now) {
+		if it.Status == store.OutboxPending && !it.NextAttempt.After(now) && match(it.To) {
 			out = append(out, it)
 		}
 	}

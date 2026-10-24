@@ -19,7 +19,7 @@ func (d *DB) PutFile(ctx context.Context, f store.FileRecord) error {
 func upsertFile(ctx context.Context, ex execer, f store.FileRecord) error {
 	_, err := ex.ExecContext(ctx, `
 INSERT INTO files (`+fileCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(file_id) DO UPDATE SET direction = excluded.direction, peer = excluded.peer,
+ON CONFLICT(peer, file_id) DO UPDATE SET direction = excluded.direction,
 	msg_id = excluded.msg_id, blob_id = excluded.blob_id, name = excluded.name, size = excluded.size,
 	chunks = excluded.chunks, sha256 = excluded.sha256, key = excluded.key, task_id = excluded.task_id,
 	state = excluded.state, local_path = excluded.local_path, next_chunk = excluded.next_chunk,
@@ -31,8 +31,8 @@ ON CONFLICT(file_id) DO UPDATE SET direction = excluded.direction, peer = exclud
 	return err
 }
 
-func (d *DB) GetFile(ctx context.Context, id string) (store.FileRecord, error) {
-	return scanFile(d.sql.QueryRowContext(ctx, `SELECT `+fileCols+` FROM files WHERE file_id = ?`, id))
+func (d *DB) GetFile(ctx context.Context, peer core.MachineID, id string) (store.FileRecord, error) {
+	return scanFile(d.sql.QueryRowContext(ctx, `SELECT `+fileCols+` FROM files WHERE peer = ? AND file_id = ?`, string(peer), id))
 }
 
 // ListFiles returns files in any of states (all files when states is empty), oldest first.
@@ -64,17 +64,17 @@ func (d *DB) ListFiles(ctx context.Context, states ...store.FileState) ([]store.
 
 // UpdateFile reads, mutates and writes the record in one transaction.
 // mutate runs inside the transaction and MUST NOT call d (see store.FileStore).
-func (d *DB) UpdateFile(ctx context.Context, id string, mutate func(*store.FileRecord) error) (store.FileRecord, error) {
+func (d *DB) UpdateFile(ctx context.Context, peer core.MachineID, id string, mutate func(*store.FileRecord) error) (store.FileRecord, error) {
 	var out store.FileRecord
 	err := inTx(ctx, d.sql, func(tx *sql.Tx) error {
-		f, err := scanFile(tx.QueryRowContext(ctx, `SELECT `+fileCols+` FROM files WHERE file_id = ?`, id))
+		f, err := scanFile(tx.QueryRowContext(ctx, `SELECT `+fileCols+` FROM files WHERE peer = ? AND file_id = ?`, string(peer), id))
 		if err != nil {
 			return err
 		}
 		if err := mutate(&f); err != nil {
 			return err
 		}
-		f.FileID = id
+		f.FileID, f.Peer = id, peer
 		if err := upsertFile(ctx, tx, f); err != nil {
 			return err
 		}

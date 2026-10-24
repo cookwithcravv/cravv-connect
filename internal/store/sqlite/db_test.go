@@ -275,7 +275,7 @@ VALUES (?, 'm1', ?, 'pending', 0, 0, 0)`, id, []byte(envelope)); err != nil {
 	}
 	defer db.Close()
 	for _, st := range []string{"sent", "awaiting_approval", "queued", "seen", "claimed", "running"} {
-		got, err := db.GetTask(ctx, "v1-"+st)
+		got, err := db.GetTask(ctx, "m1", "v1-"+st)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -283,10 +283,10 @@ VALUES (?, 'm1', ?, 'pending', 0, 0, 0)`, id, []byte(envelope)); err != nil {
 			t.Errorf("v1 task in %s after upgrade: %+v", st, got)
 		}
 	}
-	if got, _ := db.GetTask(ctx, "v1-done"); got.State != core.TaskDone || len(got.Notes) != 0 {
+	if got, _ := db.GetTask(ctx, "m1", "v1-done"); got.State != core.TaskDone || len(got.Notes) != 0 {
 		t.Errorf("finished v1 task changed: %+v", got)
 	}
-	if got, _ := db.GetTask(ctx, "v2-queued"); got.State != core.TaskQueued {
+	if got, _ := db.GetTask(ctx, "m1", "v2-queued"); got.State != core.TaskQueued {
 		t.Errorf("linked task changed: %+v", got)
 	}
 	var left []string
@@ -343,7 +343,7 @@ VALUES (?, ?, 'm1', ?, 'b', 'a.txt', 1, 1, x'00', x'00', '', ?, '/tmp/a', 0, 0, 
 		"v1-done": {store.FileDone, "held for a human to accept"},
 		"v2-down": {store.FileDownloading, "held for a human to accept"},
 	} {
-		got, err := db.GetFile(ctx, id)
+		got, err := db.GetFile(ctx, "m1", id)
 		if err != nil || got.State != want.state || got.Reason != want.reason {
 			t.Errorf("%s after upgrade: %s (%s), %v; want %s (%s)", id, got.State, got.Reason, err, want.state, want.reason)
 		}

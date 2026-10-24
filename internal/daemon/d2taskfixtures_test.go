@@ -126,7 +126,7 @@ func (e *d2TaskEnv) incoming(t *testing.T, instructions string) string {
 
 func (e *d2TaskEnv) state(t *testing.T, id string) store.Task {
 	t.Helper()
-	tk, err := e.st.GetTask(context.Background(), id)
+	tk, err := getTask(context.Background(), e.st, id)
 	if err != nil {
 		t.Fatal(err)
 	}

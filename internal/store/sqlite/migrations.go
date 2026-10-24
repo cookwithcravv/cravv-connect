@@ -253,6 +253,70 @@ WHERE state = 'held' AND direction = 'in';
 	`
 ALTER TABLE links ADD COLUMN presence_away_at INTEGER NOT NULL DEFAULT 0;
 `,
+	// Same-machine links: both ends of a link between two chats on this
+	// machine live in this database and share task and file IDs, so tasks
+	// and files are keyed by (peer, id). The alias "local" now names this
+	// machine: a paired machine that had it is renamed.
+	`
+CREATE TABLE tasks_new (
+	id                TEXT NOT NULL,
+	direction         TEXT NOT NULL,
+	peer              TEXT NOT NULL,
+	from_session      TEXT NOT NULL,
+	to_session        TEXT NOT NULL,
+	instructions      TEXT NOT NULL,
+	state             TEXT NOT NULL,
+	claimed_by        TEXT NOT NULL,
+	notes_json        TEXT NOT NULL,
+	result            TEXT NOT NULL,
+	result_files_json TEXT NOT NULL,
+	files_json        TEXT NOT NULL,
+	created_at        INTEGER NOT NULL,
+	updated_at        INTEGER NOT NULL,
+	expires_at        INTEGER NOT NULL,
+	link_id           TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (peer, id)
+);
+INSERT INTO tasks_new (id, direction, peer, from_session, to_session, instructions, state, claimed_by, notes_json,
+	result, result_files_json, files_json, created_at, updated_at, expires_at, link_id)
+SELECT id, direction, peer, from_session, to_session, instructions, state, claimed_by, notes_json,
+	result, result_files_json, files_json, created_at, updated_at, expires_at, link_id FROM tasks;
+DROP TABLE tasks;
+ALTER TABLE tasks_new RENAME TO tasks;
+CREATE INDEX tasks_state ON tasks(state);
+CREATE INDEX tasks_link ON tasks(link_id);
+CREATE INDEX tasks_id ON tasks(id);
+CREATE TABLE files_new (
+	file_id    TEXT NOT NULL,
+	direction  TEXT NOT NULL,
+	peer       TEXT NOT NULL,
+	msg_id     TEXT NOT NULL,
+	blob_id    TEXT NOT NULL,
+	name       TEXT NOT NULL,
+	size       INTEGER NOT NULL,
+	chunks     INTEGER NOT NULL,
+	sha256     BLOB,
+	key        BLOB,
+	task_id    TEXT NOT NULL,
+	state      TEXT NOT NULL,
+	local_path TEXT NOT NULL,
+	next_chunk INTEGER NOT NULL,
+	attempts   INTEGER NOT NULL,
+	reason     TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	link_id    TEXT NOT NULL DEFAULT '',
+	session_id TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (peer, file_id)
+);
+INSERT INTO files_new (file_id, direction, peer, msg_id, blob_id, name, size, chunks, sha256, key, task_id, state,
+	local_path, next_chunk, attempts, reason, created_at, link_id, session_id)
+SELECT file_id, direction, peer, msg_id, blob_id, name, size, chunks, sha256, key, task_id, state,
+	local_path, next_chunk, attempts, reason, created_at, link_id, session_id FROM files;
+DROP TABLE files;
+ALTER TABLE files_new RENAME TO files;
+CREATE INDEX files_created ON files(created_at);
+UPDATE peers SET alias = 'peer-' || substr(machine_id, 1, 6) WHERE alias = 'local';
+`,
 }
 
 // migrate creates schema_migrations and applies every migration whose

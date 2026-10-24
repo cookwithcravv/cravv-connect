@@ -75,6 +75,8 @@ type OutboxItem struct {
 type OutboxStore interface {
 	Enqueue(ctx context.Context, it OutboxItem) error
 	Due(ctx context.Context, now time.Time, limit int) ([]OutboxItem, error) // Status=pending AND NextAttempt<=now, oldest first
+	// DueTo is Due limited to items addressed to one of to.
+	DueTo(ctx context.Context, now time.Time, to []core.MachineID, limit int) ([]OutboxItem, error)
 	Get(ctx context.Context, id string) (OutboxItem, error)
 	SetStatus(ctx context.Context, id string, st OutboxStatus, attempts int, next time.Time) error
 	// SetStatusIf is SetStatus only while the item's status is still from;
@@ -191,18 +193,21 @@ type Task struct {
 	ExpiresAt    time.Time // zero = none
 }
 
+// TaskStore persists tasks keyed by (Peer, ID): both ends of a same-machine
+// link keep a row for the same task ID.
 type TaskStore interface {
-	PutTask(ctx context.Context, t Task) error
-	GetTask(ctx context.Context, id string) (Task, error)
+	PutTask(ctx context.Context, t Task) error // upsert by (Peer, ID)
+	GetTask(ctx context.Context, peer core.MachineID, id string) (Task, error)
 	// Atomic compare-and-set: fails with core.ErrBadTransition if current state not in from.
 	// mutate runs inside the store's transaction and MUST NOT call the store
 	// (any Store method, on this or another interface): doing so deadlocks.
 	// It should only edit the *Task; do side effects after Transition returns.
-	Transition(ctx context.Context, id string, from []core.TaskState, mutate func(*Task) error) (Task, error)
+	Transition(ctx context.Context, peer core.MachineID, id string, from []core.TaskState, mutate func(*Task) error) (Task, error)
 	ListTasks(ctx context.Context, f TaskFilter) ([]Task, error)
 }
 
 type TaskFilter struct {
+	ID            string        // "" = any
 	Direction     TaskDirection // "" = any
 	States        []core.TaskState
 	ClaimedBy     string
@@ -246,15 +251,17 @@ type FileRecord struct {
 	CreatedAt time.Time
 }
 
+// FileStore persists file records keyed by (Peer, FileID): both ends of a
+// same-machine link keep a record for the same file ID.
 type FileStore interface {
-	PutFile(ctx context.Context, f FileRecord) error
-	GetFile(ctx context.Context, id string) (FileRecord, error)
+	PutFile(ctx context.Context, f FileRecord) error // upsert by (Peer, FileID)
+	GetFile(ctx context.Context, peer core.MachineID, id string) (FileRecord, error)
 	ListFiles(ctx context.Context, states ...FileState) ([]FileRecord, error)
 	// UpdateFile reads, mutates and writes the record atomically.
 	// mutate runs inside the store's transaction and MUST NOT call the store
 	// (any Store method, on this or another interface): doing so deadlocks.
 	// It should only edit the *FileRecord; do side effects after UpdateFile returns.
-	UpdateFile(ctx context.Context, id string, mutate func(*FileRecord) error) (FileRecord, error)
+	UpdateFile(ctx context.Context, peer core.MachineID, id string, mutate func(*FileRecord) error) (FileRecord, error)
 	// InboundBytes sums Size over the peer's inbound files that count toward its
 	// quota: State=downloading, or State=done with CreatedAt >= since.
 	InboundBytes(ctx context.Context, peer core.MachineID, since time.Time) (int64, error)

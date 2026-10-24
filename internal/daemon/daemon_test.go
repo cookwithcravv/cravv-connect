@@ -307,7 +307,7 @@ func TestKillBlocksOutboundAndPersists(t *testing.T) {
 		t.Fatal("mailbox still available after kill")
 	}
 	d2Eventually(t, "relay disconnect", relay.box(0).closed)
-	if tk, _ := d.store.GetTask(ctx, taskID); tk.State != core.TaskFailed || tk.Notes[len(tk.Notes)-1].Text != "killed" {
+	if tk, _ := getTask(ctx, d.store, taskID); tk.State != core.TaskFailed || tk.Notes[len(tk.Notes)-1].Text != "killed" {
 		t.Fatalf("claimed task after kill = %+v", tk)
 	}
 	if l, _ := d.store.GetLink(ctx, peer.rec.MachineID, link.ID); l.State != store.LinkClosed || l.Reason != core.CloseKilled {
@@ -506,11 +506,11 @@ func TestMaintainExpiresTasksAndClosesAbandonedSessions(t *testing.T) {
 	if s, _ := d.Shared().Get(ctx, sh.Session.ID); s.State != core.SessionClosed {
 		t.Fatalf("session after the away grace = %s", s.State)
 	}
-	c, _ := d.store.GetTask(ctx, claimed)
+	c, _ := getTask(ctx, d.store, claimed)
 	if c.State != core.TaskFailed || c.Notes[len(c.Notes)-1].Text != ReasonLinkClosed {
 		t.Fatalf("claimed task %s %+v", c.State, c.Notes)
 	}
-	q, _ := d.store.GetTask(ctx, queued)
+	q, _ := getTask(ctx, d.store, queued)
 	if q.State != core.TaskFailed {
 		t.Fatalf("queued task %s", q.State)
 	}
@@ -526,7 +526,7 @@ func TestMaintainExpiresTasksAndClosesAbandonedSessions(t *testing.T) {
 	if err := d.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if tk, _ := d.store.GetTask(ctx, later); tk.State != core.TaskExpired {
+	if tk, _ := getTask(ctx, d.store, later); tk.State != core.TaskExpired {
 		t.Fatalf("unclaimed task after a day = %s", tk.State)
 	}
 }
@@ -724,10 +724,10 @@ func TestMaintainPurgesOldFileRecords(t *testing.T) {
 	if err := d.Maintain(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.store.GetFile(ctx, "done"); !errors.Is(err, core.ErrNotFound) {
+	if _, err := getFile(ctx, d.store, "done"); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("old done record kept: %v", err)
 	}
-	if _, err := d.store.GetFile(ctx, "held"); err != nil {
+	if _, err := getFile(ctx, d.store, "held"); err != nil {
 		t.Fatalf("held record purged: %v", err)
 	}
 	if _, err := os.Stat(onDisk); err != nil {

@@ -28,7 +28,7 @@ func TestFileRoundTripAndUpdate(t *testing.T) {
 	if err := fs.PutFile(ctx, f); err != nil {
 		t.Fatal(err)
 	}
-	got, err := fs.GetFile(ctx, "f1")
+	got, err := fs.GetFile(ctx, "A", "f1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestFileRoundTripAndUpdate(t *testing.T) {
 		got.BlobID != "b-f1" || got.MsgID != "m-f1" || !got.CreatedAt.Equal(t0) {
 		t.Fatalf("round trip = %+v", got)
 	}
-	up, err := fs.UpdateFile(ctx, "f1", func(r *store.FileRecord) error {
+	up, err := fs.UpdateFile(ctx, "A", "f1", func(r *store.FileRecord) error {
 		r.State = store.FileDownloading
 		r.NextChunk = 2
 		r.Attempts = 1
@@ -46,21 +46,21 @@ func TestFileRoundTripAndUpdate(t *testing.T) {
 	if err != nil || up.State != store.FileDownloading || up.NextChunk != 2 {
 		t.Fatalf("UpdateFile = %+v, %v", up, err)
 	}
-	got, _ = fs.GetFile(ctx, "f1")
+	got, _ = fs.GetFile(ctx, "A", "f1")
 	if got.NextChunk != 2 || got.Attempts != 1 || got.LocalPath != "/x/files/a/m-f1-f1.bin" {
 		t.Fatalf("after update = %+v", got)
 	}
 	boom := errors.New("boom")
-	if _, err := fs.UpdateFile(ctx, "f1", func(r *store.FileRecord) error { r.State = store.FileFailed; return boom }); !errors.Is(err, boom) {
+	if _, err := fs.UpdateFile(ctx, "A", "f1", func(r *store.FileRecord) error { r.State = store.FileFailed; return boom }); !errors.Is(err, boom) {
 		t.Fatalf("mutate error = %v", err)
 	}
-	if got, _ = fs.GetFile(ctx, "f1"); got.State != store.FileDownloading {
+	if got, _ = fs.GetFile(ctx, "A", "f1"); got.State != store.FileDownloading {
 		t.Fatalf("aborted update written: %s", got.State)
 	}
-	if _, err := fs.UpdateFile(ctx, "missing", func(*store.FileRecord) error { return nil }); !errors.Is(err, core.ErrNotFound) {
+	if _, err := fs.UpdateFile(ctx, "A", "missing", func(*store.FileRecord) error { return nil }); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("missing UpdateFile err = %v", err)
 	}
-	if _, err := fs.GetFile(ctx, "missing"); !errors.Is(err, core.ErrNotFound) {
+	if _, err := fs.GetFile(ctx, "A", "missing"); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("missing GetFile err = %v", err)
 	}
 }
@@ -167,7 +167,7 @@ func TestFileLinkFieldsRoundTrip(t *testing.T) {
 	if err := db.PutFile(ctx, f); err != nil {
 		t.Fatal(err)
 	}
-	got, err := db.GetFile(ctx, "F1")
+	got, err := db.GetFile(ctx, "m1", "F1")
 	if err != nil || got.LinkID != "L1" || got.Session != "S1" {
 		t.Fatalf("GetFile = %+v, %v", got, err)
 	}

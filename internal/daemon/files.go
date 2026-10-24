@@ -76,9 +76,16 @@ type FileService struct {
 
 	mu       sync.Mutex
 	baseCtx  context.Context
-	inflight map[string]context.CancelFunc // running downloads by file ID
-	uploads  map[string]context.CancelFunc // running uploads by file ID
+	inflight map[fileKey]context.CancelFunc // running downloads by peer and file ID
+	uploads  map[string]context.CancelFunc  // running uploads by file ID
 	wg       sync.WaitGroup
+}
+
+// fileKey names a file record: both ends of a same-machine link keep a
+// record for the same file ID.
+type fileKey struct {
+	peer core.MachineID
+	id   string
 }
 
 // NewFileService builds a FileService.
@@ -98,7 +105,7 @@ func NewFileService(d FileDeps) *FileService {
 	if d.Killed == nil {
 		d.Killed = func() bool { return false }
 	}
-	return &FileService{d: d, baseCtx: context.Background(), inflight: map[string]context.CancelFunc{},
+	return &FileService{d: d, baseCtx: context.Background(), inflight: map[fileKey]context.CancelFunc{},
 		uploads: map[string]context.CancelFunc{}}
 }
 
@@ -124,7 +131,7 @@ func (s *FileService) ResumeDownloads(ctx context.Context) error {
 	}
 	for _, r := range recs {
 		if r.Direction == store.TaskInbound {
-			s.startDownload(r.FileID)
+			s.startDownload(r.Peer, r.FileID)
 		}
 	}
 	return nil
@@ -219,13 +226,13 @@ func (s *FileService) SendFile(ctx context.Context, l store.Link, projectDir, pa
 	}
 	blobID, sum, err := s.upload(uctx, peer, rec, key, f)
 	if err != nil {
-		s.markOutFailed(ctx, rec.FileID, err)
+		s.markOutFailed(ctx, rec.Peer, rec.FileID, err)
 		return core.FileRef{}, err
 	}
 	if s.d.Killed() {
 		// Killed after the last chunk: the offer must not go out.
 		_ = s.d.Blobs().Delete(context.WithoutCancel(ctx), blobID)
-		s.markOutFailed(ctx, rec.FileID, core.ErrKilled)
+		s.markOutFailed(ctx, rec.Peer, rec.FileID, core.ErrKilled)
 		return core.FileRef{}, core.ErrKilled
 	}
 	_ = s.d.Audit.Record(audit.Event{
@@ -238,10 +245,10 @@ func (s *FileService) SendFile(ctx context.Context, l store.Link, projectDir, pa
 	}
 	msgID, err := s.d.Sender.SendEnvelope(ctx, to, core.KindFileOffer, l.ID, offer)
 	if err != nil {
-		s.markOutFailed(ctx, rec.FileID, err)
+		s.markOutFailed(ctx, rec.Peer, rec.FileID, err)
 		return core.FileRef{}, err
 	}
-	if _, err := s.d.Files.UpdateFile(ctx, rec.FileID, func(f *store.FileRecord) error {
+	if _, err := s.d.Files.UpdateFile(ctx, rec.Peer, rec.FileID, func(f *store.FileRecord) error {
 		f.State, f.MsgID, f.BlobID, f.SHA256, f.NextChunk = store.FileSent, msgID, blobID, sum, rec.Chunks
 		return nil
 	}); err != nil {
@@ -310,8 +317,8 @@ func (s *FileService) upload(ctx context.Context, peer store.Peer, rec store.Fil
 	return blobID, h.Sum(nil), nil
 }
 
-func (s *FileService) markOutFailed(ctx context.Context, id string, cause error) {
-	_, _ = s.d.Files.UpdateFile(ctx, id, func(f *store.FileRecord) error {
+func (s *FileService) markOutFailed(ctx context.Context, peer core.MachineID, id string, cause error) {
+	_, _ = s.d.Files.UpdateFile(ctx, peer, id, func(f *store.FileRecord) error {
 		f.State, f.Reason = store.FileFailed, cause.Error()
 		return nil
 	})
@@ -361,7 +368,7 @@ func (s *FileService) handleOffer(ctx context.Context, peer store.Peer, l store.
 	if err := checkGateDecision(ctx, decision, core.KindFileOffer, b.FileID); err != nil {
 		return err
 	}
-	if cur, err := s.d.Files.GetFile(ctx, b.FileID); err == nil {
+	if cur, err := s.d.Files.GetFile(ctx, peer.MachineID, b.FileID); err == nil {
 		return Retryable(s.redeliverOffer(ctx, peer, l, cur, env.ID))
 	} else if !errors.Is(err, core.ErrNotFound) {
 		return Retryable(err)
@@ -396,7 +403,7 @@ func (s *FileService) handleOffer(ctx context.Context, peer store.Peer, l store.
 	if err := s.d.Files.PutFile(ctx, rec); err != nil {
 		return Retryable(err)
 	}
-	s.startDownload(rec.FileID)
+	s.startDownload(rec.Peer, rec.FileID)
 	return nil
 }
 
@@ -457,7 +464,7 @@ func (s *FileService) stopDownloads(ctx context.Context, match func(store.FileRe
 		if !match(r) {
 			continue
 		}
-		_, err := s.d.Files.UpdateFile(ctx, r.FileID, func(f *store.FileRecord) error {
+		_, err := s.d.Files.UpdateFile(ctx, r.Peer, r.FileID, func(f *store.FileRecord) error {
 			if f.State != store.FileDownloading {
 				return core.ErrBadTransition
 			}
@@ -471,7 +478,7 @@ func (s *FileService) stopDownloads(ctx context.Context, match func(store.FileRe
 			return err
 		}
 		s.mu.Lock()
-		cancel, running := s.inflight[r.FileID]
+		cancel, running := s.inflight[fileKey{r.Peer, r.FileID}]
 		s.mu.Unlock()
 		if running {
 			cancel()
@@ -499,7 +506,7 @@ func (s *FileService) declineHeld(ctx context.Context, peer store.Peer, reason s
 		if r.Direction != store.TaskInbound || !match(r) {
 			continue
 		}
-		rec, err := s.d.Files.UpdateFile(ctx, r.FileID, func(f *store.FileRecord) error {
+		rec, err := s.d.Files.UpdateFile(ctx, r.Peer, r.FileID, func(f *store.FileRecord) error {
 			if f.State != store.FileHeld {
 				return core.ErrBadTransition
 			}
@@ -540,35 +547,36 @@ func (s *FileService) admit(ctx context.Context, rec store.FileRecord) error {
 // startDownload runs one download in the background. The kill check and the
 // registration happen under s.mu, so StopTransfers cancels every download that
 // started before the switch flipped and none starts after.
-func (s *FileService) startDownload(fileID string) {
+func (s *FileService) startDownload(peer core.MachineID, fileID string) {
+	key := fileKey{peer, fileID}
 	s.mu.Lock()
-	if _, running := s.inflight[fileID]; running || s.d.Killed() {
+	if _, running := s.inflight[key]; running || s.d.Killed() {
 		s.mu.Unlock()
 		return
 	}
 	ctx, cancel := context.WithCancel(s.baseCtx)
-	s.inflight[fileID] = cancel
+	s.inflight[key] = cancel
 	s.wg.Add(1)
 	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
 		defer func() {
 			s.mu.Lock()
-			delete(s.inflight, fileID)
+			delete(s.inflight, key)
 			s.mu.Unlock()
 			cancel()
-			if r, err := s.d.Files.GetFile(context.WithoutCancel(ctx), fileID); err == nil &&
+			if r, err := s.d.Files.GetFile(context.WithoutCancel(ctx), peer, fileID); err == nil &&
 				r.State == store.FileFailed && r.Reason == ReasonLinkClosed {
 				discardPartial(r)
 			}
 		}()
-		s.download(ctx, fileID)
+		s.download(ctx, peer, fileID)
 	}()
 }
 
-func (s *FileService) download(ctx context.Context, fileID string) {
+func (s *FileService) download(ctx context.Context, peer core.MachineID, fileID string) {
 	for {
-		rec, err := s.d.Files.GetFile(ctx, fileID)
+		rec, err := s.d.Files.GetFile(ctx, peer, fileID)
 		if err != nil || rec.State != store.FileDownloading {
 			return
 		}
@@ -584,7 +592,7 @@ func (s *FileService) download(ctx context.Context, fileID string) {
 			return // daemon stopping: Start resumes it next time
 		}
 		s.d.Log.Warn("file download attempt failed", "file_id", fileID, "err", ferr)
-		rec, err = s.d.Files.UpdateFile(ctx, fileID, func(f *store.FileRecord) error {
+		rec, err = s.d.Files.UpdateFile(ctx, peer, fileID, func(f *store.FileRecord) error {
 			f.Attempts++
 			f.Reason = ferr.Error()
 			return nil
@@ -652,7 +660,7 @@ func (s *FileService) fetch(ctx context.Context, rec store.FileRecord) error {
 			return err
 		}
 		next := i + 1
-		if _, err := s.d.Files.UpdateFile(ctx, rec.FileID, func(r *store.FileRecord) error {
+		if _, err := s.d.Files.UpdateFile(ctx, rec.Peer, rec.FileID, func(r *store.FileRecord) error {
 			r.NextChunk = next
 			return nil
 		}); err != nil {
@@ -667,7 +675,7 @@ func (s *FileService) fetch(ctx context.Context, rec store.FileRecord) error {
 	}
 	if err := verifyFile(part, rec.Size, rec.SHA256); err != nil {
 		os.Remove(part)
-		_, _ = s.d.Files.UpdateFile(ctx, rec.FileID, func(r *store.FileRecord) error {
+		_, _ = s.d.Files.UpdateFile(ctx, rec.Peer, rec.FileID, func(r *store.FileRecord) error {
 			r.NextChunk = 0
 			return nil
 		})
@@ -716,7 +724,7 @@ func (s *FileService) finish(ctx context.Context, rec store.FileRecord) {
 	if err := s.d.Blobs().Delete(ctx, rec.BlobID); err != nil {
 		s.d.Log.Warn("blob delete failed", "file_id", rec.FileID, "err", err)
 	}
-	done, err := s.d.Files.UpdateFile(ctx, rec.FileID, func(f *store.FileRecord) error {
+	done, err := s.d.Files.UpdateFile(ctx, rec.Peer, rec.FileID, func(f *store.FileRecord) error {
 		if f.State != store.FileDownloading {
 			return core.ErrBadTransition // stopped meanwhile (its link closed)
 		}
@@ -743,7 +751,7 @@ func (s *FileService) finish(ctx context.Context, rec store.FileRecord) {
 
 func (s *FileService) fail(ctx context.Context, rec store.FileRecord, cause error) {
 	os.Remove(rec.LocalPath + ".part")
-	rec, err := s.d.Files.UpdateFile(ctx, rec.FileID, func(f *store.FileRecord) error {
+	rec, err := s.d.Files.UpdateFile(ctx, rec.Peer, rec.FileID, func(f *store.FileRecord) error {
 		if f.State != store.FileDownloading {
 			return core.ErrBadTransition // stopped meanwhile (its link closed)
 		}
