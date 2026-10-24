@@ -92,7 +92,7 @@ func (s *PeerService) Resolve(ctx context.Context, aliasOrAddr string) (store.Pe
 // SetAlias renames a peer. The new alias is sanitized; it fails with ErrBadAlias when
 // nothing usable remains and with store.ErrAliasTaken when another peer uses it.
 func (s *PeerService) SetAlias(ctx context.Context, alias, newAlias string) error {
-	p, _, err := s.Resolve(ctx, alias)
+	p, err := s.resolvePaired(ctx, alias)
 	if err != nil {
 		return err
 	}
@@ -100,8 +100,22 @@ func (s *PeerService) SetAlias(ctx context.Context, alias, newAlias string) erro
 	if clean == "" {
 		return ErrBadAlias
 	}
+	if err := reservedAlias(clean); err != nil {
+		return err
+	}
 	p.Alias = clean
 	return s.peers.PutPeer(ctx, p)
+}
+
+// resolvePaired is Resolve for an action on a paired machine: "local" (this
+// machine) fails with ErrLocalMachine.
+func (s *PeerService) resolvePaired(ctx context.Context, alias string) (store.Peer, error) {
+	name, _, _ := strings.Cut(alias, "/")
+	if isLocalName(name) {
+		return store.Peer{}, ErrLocalMachine
+	}
+	p, _, err := s.Resolve(ctx, alias)
+	return p, err
 }
 
 // Pause stops traffic with a peer in both directions. control.paused is sent (best effort)
@@ -111,7 +125,7 @@ func (s *PeerService) SetAlias(ctx context.Context, alias, newAlias string) erro
 // peer wait in the outbox until resume-peer. An error from that cleanup is returned after
 // the pause took effect.
 func (s *PeerService) Pause(ctx context.Context, alias string) error {
-	p, _, err := s.Resolve(ctx, alias)
+	p, err := s.resolvePaired(ctx, alias)
 	if err != nil {
 		return err
 	}
@@ -136,7 +150,7 @@ func (s *PeerService) Pause(ctx context.Context, alias string) error {
 
 // Resume undoes Pause: allow-list entry restored, held outbox released, control.resumed sent.
 func (s *PeerService) Resume(ctx context.Context, alias string) error {
-	p, _, err := s.Resolve(ctx, alias)
+	p, err := s.resolvePaired(ctx, alias)
 	if err != nil {
 		return err
 	}
@@ -165,7 +179,7 @@ func (s *PeerService) Resume(ctx context.Context, alias string) error {
 // Unpair sends control.unpaired (best effort), removes the peer from the allow-list,
 // and deletes the peer and its outbox. Pairing again needs a new bind code.
 func (s *PeerService) Unpair(ctx context.Context, alias string) error {
-	p, _, err := s.Resolve(ctx, alias)
+	p, err := s.resolvePaired(ctx, alias)
 	if err != nil {
 		return err
 	}
@@ -196,6 +210,9 @@ func (s *PeerService) UnpairAll(ctx context.Context) (untold []string, err error
 
 // RemoveByPeer handles a control.unpaired from the peer itself: same cleanup as Unpair, no notice back.
 func (s *PeerService) RemoveByPeer(ctx context.Context, id core.MachineID) error {
+	if core.IsLocal(id) {
+		return nil // this machine never unpairs itself
+	}
 	p, err := s.peers.GetPeer(ctx, id)
 	if errors.Is(err, core.ErrNotFound) {
 		return nil
@@ -231,6 +248,9 @@ func (s *PeerService) remove(ctx context.Context, p store.Peer, byPeer bool) err
 // MarkPausedByPeer records that the peer paused (true) or resumed (false) us.
 // Pausing also holds our outbox for that peer; releasing is the caller's job (Outbound.Release).
 func (s *PeerService) MarkPausedByPeer(ctx context.Context, id core.MachineID, paused bool) error {
+	if core.IsLocal(id) {
+		return nil // local peers are never paused
+	}
 	p, err := s.peers.GetPeer(ctx, id)
 	if err != nil {
 		return err

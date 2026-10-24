@@ -38,6 +38,34 @@ WHERE status = ? AND next_attempt <= ? ORDER BY created_at, rowid LIMIT ?`,
 	return out, rows.Err()
 }
 
+// DueTo is Due limited to items addressed to one of to.
+func (d *DB) DueTo(ctx context.Context, now time.Time, to []core.MachineID, limit int) ([]store.OutboxItem, error) {
+	if len(to) == 0 {
+		return nil, nil
+	}
+	args := []any{string(store.OutboxPending), toMS(now)}
+	for _, m := range to {
+		args = append(args, string(m))
+	}
+	args = append(args, limit)
+	rows, err := d.sql.QueryContext(ctx, `SELECT `+outboxCols+` FROM outbox
+WHERE status = ? AND next_attempt <= ? AND to_machine IN (`+placeholders(len(to))+`) ORDER BY created_at, rowid LIMIT ?`,
+		args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.OutboxItem
+	for rows.Next() {
+		it, err := scanOutbox(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
 func (d *DB) Get(ctx context.Context, id string) (store.OutboxItem, error) {
 	return scanOutbox(d.sql.QueryRowContext(ctx, `SELECT `+outboxCols+` FROM outbox WHERE id = ?`, id))
 }

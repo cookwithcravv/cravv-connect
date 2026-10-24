@@ -105,13 +105,13 @@ func TestDaemonWiresCutOffObservers(t *testing.T) {
 	if err := h.Handle(ctx, peer.rec, env); err != nil {
 		t.Fatal(err)
 	}
-	if tk, _ := d.store.GetTask(ctx, id); tk.State != core.TaskAwaitingApproval {
+	if tk, _ := getTask(ctx, d.store, id); tk.State != core.TaskAwaitingApproval {
 		t.Fatalf("task through the daemon's gate = %s", tk.State)
 	}
 	if err := d.Peers().Pause(ctx, "mac"); err != nil {
 		t.Fatal(err)
 	}
-	if tk, _ := d.store.GetTask(ctx, id); tk.State != core.TaskRejected && tk.State != core.TaskFailed {
+	if tk, _ := getTask(ctx, d.store, id); tk.State != core.TaskRejected && tk.State != core.TaskFailed {
 		t.Fatalf("held task after pause = %s", tk.State)
 	}
 	if l, _ := d.store.GetLink(ctx, peer.rec.MachineID, link.ID); l.State != store.LinkClosed {

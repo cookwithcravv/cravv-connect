@@ -34,7 +34,7 @@ func upsertTask(ctx context.Context, ex execer, t store.Task) error {
 	}
 	_, err = ex.ExecContext(ctx, `
 INSERT INTO tasks (`+taskCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(id) DO UPDATE SET direction = excluded.direction, peer = excluded.peer,
+ON CONFLICT(peer, id) DO UPDATE SET direction = excluded.direction,
 	from_session = excluded.from_session, to_session = excluded.to_session,
 	instructions = excluded.instructions, state = excluded.state, claimed_by = excluded.claimed_by,
 	notes_json = excluded.notes_json, result = excluded.result,
@@ -47,8 +47,8 @@ ON CONFLICT(id) DO UPDATE SET direction = excluded.direction, peer = excluded.pe
 	return err
 }
 
-func (d *DB) GetTask(ctx context.Context, id string) (store.Task, error) {
-	return scanTask(d.sql.QueryRowContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE id = ?`, id))
+func (d *DB) GetTask(ctx context.Context, peer core.MachineID, id string) (store.Task, error) {
+	return scanTask(d.sql.QueryRowContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE peer = ? AND id = ?`, string(peer), id))
 }
 
 // Transition reads the task, checks its state is in from, applies mutate
@@ -56,10 +56,10 @@ func (d *DB) GetTask(ctx context.Context, id string) (store.Task, error) {
 // single connection, concurrent Transitions are serialized: two sessions
 // claiming the same queued task cannot both succeed.
 // mutate runs inside the transaction and MUST NOT call d (see store.TaskStore).
-func (d *DB) Transition(ctx context.Context, id string, from []core.TaskState, mutate func(*store.Task) error) (store.Task, error) {
+func (d *DB) Transition(ctx context.Context, peer core.MachineID, id string, from []core.TaskState, mutate func(*store.Task) error) (store.Task, error) {
 	var out store.Task
 	err := inTx(ctx, d.sql, func(tx *sql.Tx) error {
-		t, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE id = ?`, id))
+		t, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskCols+` FROM tasks WHERE peer = ? AND id = ?`, string(peer), id))
 		if err != nil {
 			return err
 		}
@@ -69,7 +69,7 @@ func (d *DB) Transition(ctx context.Context, id string, from []core.TaskState, m
 		if err := mutate(&t); err != nil {
 			return err
 		}
-		t.ID = id // the mutate func may not rename the row
+		t.ID, t.Peer = id, peer // the mutate func may not rename the row
 		if err := upsertTask(ctx, tx, t); err != nil {
 			return err
 		}
@@ -87,6 +87,10 @@ func (d *DB) ListTasks(ctx context.Context, f store.TaskFilter) ([]store.Task, e
 		where []string
 		args  []any
 	)
+	if f.ID != "" {
+		where = append(where, "id = ?")
+		args = append(args, f.ID)
+	}
 	if f.Direction != "" {
 		where = append(where, "direction = ?")
 		args = append(args, string(f.Direction))

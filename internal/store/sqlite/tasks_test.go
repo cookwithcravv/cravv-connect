@@ -29,7 +29,7 @@ func TestTaskRoundTrip(t *testing.T) {
 	if err := ts.PutTask(ctx, tk); err != nil {
 		t.Fatal(err)
 	}
-	got, err := ts.GetTask(ctx, "t1")
+	got, err := ts.GetTask(ctx, "A", "t1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestTaskRoundTrip(t *testing.T) {
 		!got.ExpiresAt.Equal(t0.Add(core.UnclaimedExpiry)) || !got.CreatedAt.Equal(t0) {
 		t.Fatalf("round trip = %+v", got)
 	}
-	if _, err := ts.GetTask(ctx, "missing"); !errors.Is(err, core.ErrNotFound) {
+	if _, err := ts.GetTask(ctx, "A", "missing"); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("missing task err = %v", err)
 	}
 }
@@ -56,40 +56,40 @@ func TestTaskTransitionCAS(t *testing.T) {
 		return nil
 	}
 	// Wrong state: cannot claim a task still awaiting approval.
-	_, err := ts.Transition(ctx, "t1", []core.TaskState{core.TaskQueued}, claim)
+	_, err := ts.Transition(ctx, "A", "t1", []core.TaskState{core.TaskQueued}, claim)
 	if !errors.Is(err, core.ErrBadTransition) {
 		t.Fatalf("claim of awaiting task err = %v, want ErrBadTransition", err)
 	}
-	got, _ := ts.GetTask(ctx, "t1")
+	got, _ := ts.GetTask(ctx, "A", "t1")
 	if got.State != core.TaskAwaitingApproval || got.ClaimedBy != "" {
 		t.Fatalf("failed transition changed the row: %+v", got)
 	}
 	// Approve, then claim.
-	if _, err := ts.Transition(ctx, "t1", []core.TaskState{core.TaskAwaitingApproval}, func(tk *store.Task) error {
+	if _, err := ts.Transition(ctx, "A", "t1", []core.TaskState{core.TaskAwaitingApproval}, func(tk *store.Task) error {
 		tk.State = core.TaskQueued
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := ts.Transition(ctx, "t1", []core.TaskState{core.TaskQueued}, claim)
+	out, err := ts.Transition(ctx, "A", "t1", []core.TaskState{core.TaskQueued}, claim)
 	if err != nil || out.State != core.TaskClaimed || out.ClaimedBy != "claude@proj" {
 		t.Fatalf("claim = %+v, %v", out, err)
 	}
 	// A mutate error aborts without writing.
 	boom := errors.New("boom")
-	_, err = ts.Transition(ctx, "t1", []core.TaskState{core.TaskClaimed}, func(tk *store.Task) error {
+	_, err = ts.Transition(ctx, "A", "t1", []core.TaskState{core.TaskClaimed}, func(tk *store.Task) error {
 		tk.State = core.TaskDone
 		return boom
 	})
 	if !errors.Is(err, boom) {
 		t.Fatalf("mutate error = %v", err)
 	}
-	got, _ = ts.GetTask(ctx, "t1")
+	got, _ = ts.GetTask(ctx, "A", "t1")
 	if got.State != core.TaskClaimed {
 		t.Fatalf("aborted mutate was written: %s", got.State)
 	}
 	// The mutate func cannot rename the row.
-	out, err = ts.Transition(ctx, "t1", []core.TaskState{core.TaskClaimed}, func(tk *store.Task) error {
+	out, err = ts.Transition(ctx, "A", "t1", []core.TaskState{core.TaskClaimed}, func(tk *store.Task) error {
 		tk.ID = "other"
 		tk.State = core.TaskRunning
 		return nil
@@ -97,10 +97,10 @@ func TestTaskTransitionCAS(t *testing.T) {
 	if err != nil || out.ID != "t1" {
 		t.Fatalf("rename attempt = %+v, %v", out, err)
 	}
-	if _, err := ts.GetTask(ctx, "other"); !errors.Is(err, core.ErrNotFound) {
+	if _, err := ts.GetTask(ctx, "A", "other"); !errors.Is(err, core.ErrNotFound) {
 		t.Fatal("mutate created a second row")
 	}
-	if _, err := ts.Transition(ctx, "missing", []core.TaskState{core.TaskQueued}, claim); !errors.Is(err, core.ErrNotFound) {
+	if _, err := ts.Transition(ctx, "A", "missing", []core.TaskState{core.TaskQueued}, claim); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("missing task transition err = %v", err)
 	}
 }
@@ -124,7 +124,7 @@ func TestTaskConcurrentClaimExactlyOneWins(t *testing.T) {
 			wg.Add(1)
 			go func(who string) {
 				defer wg.Done()
-				_, err := ts.Transition(ctx, id, []core.TaskState{core.TaskQueued}, func(tk *store.Task) error {
+				_, err := ts.Transition(ctx, "A", id, []core.TaskState{core.TaskQueued}, func(tk *store.Task) error {
 					tk.State = core.TaskClaimed
 					tk.ClaimedBy = who
 					return nil
@@ -145,7 +145,7 @@ func TestTaskConcurrentClaimExactlyOneWins(t *testing.T) {
 		if len(winners) != 1 || losers != racers-1 {
 			t.Fatalf("round %d: winners=%v losers=%d", round, winners, losers)
 		}
-		got, _ := ts.GetTask(ctx, id)
+		got, _ := ts.GetTask(ctx, "A", id)
 		if got.ClaimedBy != winners[0] {
 			t.Fatalf("stored claimer %q, winner %q", got.ClaimedBy, winners[0])
 		}
@@ -211,7 +211,7 @@ func TestTaskLinkIDRoundTripAndFilter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := db.GetTask(ctx, "T1")
+	got, err := db.GetTask(ctx, "m1", "T1")
 	if err != nil || got.LinkID != "L1" {
 		t.Fatalf("GetTask = %+v, %v", got, err)
 	}

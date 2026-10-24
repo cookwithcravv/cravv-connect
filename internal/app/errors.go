@@ -25,6 +25,10 @@ func init() {
 		kind string
 	}{
 		{daemon.ErrBadAlias, ipc.KindBadRequest},
+		{daemon.ErrReservedAlias, ipc.KindBadRequest},
+		{daemon.ErrLocalMachine, ipc.KindBadRequest},
+		{daemon.ErrSelfLink, ipc.KindBadRequest},
+		{daemon.ErrLocalManaged, ipc.KindBadRequest},
 		{daemon.ErrBadSessionName, ipc.KindBadRequest},
 		{daemon.ErrBadPurpose, ipc.KindBadRequest},
 		{daemon.ErrBadVisibility, ipc.KindBadRequest},

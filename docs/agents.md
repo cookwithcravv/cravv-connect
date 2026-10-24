@@ -25,9 +25,9 @@ that folder or a folder you allowed with `cravv-connect allow-path`
 | `session_share(name, purpose, visibility?)` | Share this chat as a session; returns the listener command | allowed |
 | `session_close()` | Close this chat's session and all its links | allowed |
 | `session_set(purpose?, visibility?)` | Change the purpose or who may see it (`private`, `all-peers`, `peers:<alias>,...`) | allowed |
-| `machines()` | Paired machines, online or paused | allowed |
-| `sessions(machine)` | The sessions and managed-session offers a machine shows this one | allowed |
-| `connect(target, permission, note?)` | Ask `machine/session`, or `machine/new:<offer label>`, for a link; the other side decides | asks |
+| `machines()` | `local` (this machine) first, then the paired machines, online or paused | allowed |
+| `sessions(machine)` | The sessions and managed-session offers a machine shows this one; `local`: the other chats on this machine that are not private | allowed |
+| `connect(target, permission, note?)` | Ask `machine/session`, `machine/new:<offer label>`, or `local/<session>` (another chat on this machine) for a link; the other side decides | asks |
 | `links()` | This session's links: peers, permissions, state, presence | allowed |
 | `disconnect(link)` | Close a link | allowed |
 | `restrict(link, permission)` | Lower what the other side may do here | allowed |

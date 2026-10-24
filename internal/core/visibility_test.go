@@ -27,3 +27,25 @@ func TestVisibilityIncludes(t *testing.T) {
 		}
 	}
 }
+
+// Chats on this machine (the local peers) see every session that is not
+// private: there is no list of machines to name them in.
+func TestVisibilityIncludesLocal(t *testing.T) {
+	tests := []struct {
+		v    Visibility
+		want bool
+	}{
+		{Visibility{Mode: VisibilityPrivate}, false},
+		{Visibility{Mode: VisibilityAllPeers}, true},
+		{Visibility{Mode: VisibilityPeers, Peers: []MachineID{"bbbb"}}, true},
+		{Visibility{Mode: VisibilityPeers}, false},
+		{Visibility{}, false},
+	}
+	for _, tt := range tests {
+		for _, id := range []MachineID{LocalA, LocalB} {
+			if got := tt.v.Includes(id); got != tt.want {
+				t.Errorf("%+v.Includes(%s) = %v, want %v", tt.v, id, got, tt.want)
+			}
+		}
+	}
+}

@@ -86,7 +86,7 @@ func loadSessions(ctx context.Context, rq *Request) (any, error) {
 		d.Links = append(d.Links, newLinkRow(l))
 	}
 	var peers ipc.PeerListResult
-	if err := rq.Call(ctx, ipc.MethodMachines, nil, &peers); err != nil {
+	if err := pairedMachines(ctx, rq, &peers); err != nil {
 		return d, err
 	}
 	d.Peers = peers.Peers

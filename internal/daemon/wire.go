@@ -229,6 +229,9 @@ func normalize(o *Options) error {
 
 func assemble(opts Options, db store.Store) (*Daemon, error) {
 	ctx := context.Background()
+	// The two local peers (same-machine links) are found by every peer
+	// lookup but never stored or listed.
+	db = WithLocalPeers(db)
 	lg := audit.NewFileLogger(opts.Paths.Audit, opts.Clock)
 	ids := opts.IdentityStore(db)
 	identity, err := LoadOrCreateIdentity(ctx, ids)
@@ -243,6 +246,7 @@ func assemble(opts Options, db store.Store) (*Daemon, error) {
 		opts: opts, store: db, audit: lg, log: opts.Log, clock: opts.Clock, relay: opts.Relay,
 		ids: ids, kill: kill, guard: auth.NewGuard(opts.Verifier, opts.Clock, lg, opts.Username, auth.WithState(db)),
 		allow: NewAllowPaths(db, lg), changed: make(chan struct{}), wake: make(chan struct{}, 1),
+		lblobs: NewLocalBlobs(opts.Paths.LocalBlobs(), opts.Clock),
 	}
 	if v, ok, err := db.GetSetting(ctx, SettingRelayRegistered); err != nil {
 		return nil, err
@@ -320,7 +324,8 @@ func (d *Daemon) build(id *keys.Identity) *services {
 	g.versions = NewVersionNotices()
 	g.prekeys = NewPrekeyManager(db, db, id, g.outbound, clock)
 	g.files = NewFileService(FileDeps{
-		Blobs: func() transport.BlobStore { return d.blobs(id) }, Peers: db, Links: db, Sessions: d.shared, Files: db, Inbox: d.inbox,
+		Blobs: func() transport.BlobStore { return d.blobs(id) }, LocalBlobs: d.lblobs,
+		Peers: db, Links: db, Sessions: d.shared, Files: db, Inbox: d.inbox,
 		Sender: g.outbound, Guard: d.allow, FilesDir: d.opts.Paths.Files, Quota: d.opts.Config.PeerQuota,
 		Policy: PermissionPolicy{}, Clock: clock, Audit: lg, Log: d.log, RetryDelay: d.opts.FileRetryDelay,
 		Killed: d.kill.Killed,
@@ -343,6 +348,9 @@ func (d *Daemon) build(id *keys.Identity) *services {
 	g.links.AddLowerObserver(g.tasks)
 	d.buildManaged(g)
 	g.inbound = NewInbound(id, db, db, g.prekeys, g.registry, g.outbound, clock, d.kill.Killed, d.log)
+	// Envelopes to the local peers (same-machine links) never leave the
+	// daemon: the outbox hands them to Inbound instead of the relay.
+	g.outbound.SetLocal(g.inbound)
 	g.limiter = NewInboundLimiter(d.inbox, DefaultInboundLimits(), clock, lg)
 	g.pairing = NewPairingService(id, d.rooms(), d, pake.SPAKE2{}, db, g.prekeys, g.outbound, d,
 		PairingConfig{DeviceName: d.opts.Config.DeviceName, RelayURL: d.opts.Config.RelayURL}, clock, lg)

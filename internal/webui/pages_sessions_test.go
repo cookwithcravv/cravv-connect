@@ -36,7 +36,7 @@ func sessionsDaemon(t *testing.T) *fakeDaemon {
 		{Name: "nap", Visibility: "private", State: "away", Kind: "live", Agent: "claude"},
 	}})
 	fd.reply(ipc.MethodLinks, ipc.GateNone, ipc.LinksResult{Links: sampleLinkViews})
-	fd.reply(ipc.MethodMachines, ipc.GateAllowWhenKilled, ipc.PeerListResult{Peers: []ipc.PeerView{{Alias: "gpu-box"}, {Alias: "mac"}}})
+	fd.reply(ipc.MethodMachines, ipc.GateAllowWhenKilled, ipc.PeerListResult{Peers: []ipc.PeerView{{Alias: "local", Local: true}, {Alias: "gpu-box"}, {Alias: "mac"}}})
 	fd.reply(ipc.MethodSessionsList, ipc.GateNone, ipc.SessionsListResult{Machine: "gpu-box", Sessions: []ipc.RemoteSessionView{
 		{Name: "trainer", Kind: "live", Agent: "claude", State: "open", Wrapped: wrapped("session", "purpose: "+hostile)},
 	}})
@@ -69,6 +69,9 @@ func TestSessionsPageShowsLocalSessionsAndLinks(t *testing.T) {
 		"<td>closed: presence_timeout</td>", "<td>active (peer away)</td>", "<td>away (peer machine not answering)</td>",
 		"Link requests waiting for you: 1.",
 		`href="/sessions?machine=gpu-box"`, `href="/sessions?machine=mac"`)
+	if strings.Contains(page, `href="/sessions?machine=local"`) {
+		t.Fatal("this machine listed with the paired devices")
+	}
 	if strings.Contains(page, `name="link" value="3"`) {
 		t.Fatal("a closed link offers actions")
 	}

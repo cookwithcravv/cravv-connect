@@ -176,7 +176,7 @@ func (e *d2FileEnv) hold(t *testing.T, fileID string, body core.FileOfferBody) {
 
 func (e *d2FileEnv) record(t *testing.T, id string) store.FileRecord {
 	t.Helper()
-	r, err := e.te.st.GetFile(context.Background(), id)
+	r, err := getFile(context.Background(), e.te.st, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,7 +583,7 @@ func TestKillStopsDownloadsOnClosedLinks(t *testing.T) {
 
 	// The kill switch closes every link, so the download stops for good:
 	// it fails with link_closed and resume does not bring it back.
-	r, err := d.store.GetFile(ctx, body.FileID)
+	r, err := getFile(ctx, d.store, body.FileID)
 	if err != nil || r.State != store.FileFailed || r.Reason != ReasonLinkClosed || r.Attempts != 0 {
 		t.Fatalf("after kill: %+v %v", r, err)
 	}

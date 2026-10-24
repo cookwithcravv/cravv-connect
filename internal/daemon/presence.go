@@ -130,6 +130,11 @@ func (p *PresenceService) Tick(ctx context.Context) error {
 	p.lastTick = now
 	live := make(map[linkKey]bool, len(active))
 	for _, l := range active {
+		if core.IsLocal(l.Peer) {
+			// Both ends of a same-machine link are this daemon: a session that
+			// goes away or closes tells the other end itself.
+			continue
+		}
 		k := linkKey{l.Peer, l.ID}
 		live[k] = true
 		byPeer[l.Peer] = append(byPeer[l.Peer], l.ID)

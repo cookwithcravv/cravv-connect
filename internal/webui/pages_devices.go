@@ -32,9 +32,25 @@ func addDevices(r *Registry) {
 	r.AddAction(Action{Path: "/devices/pair/finish", Back: "/devices", Run: pairFinish})
 }
 
+// pairedMachines reads the machines without this one: "local", listed first
+// for links between this machine's own chats, is not a device.
+func pairedMachines(ctx context.Context, rq *Request, out *ipc.PeerListResult) error {
+	if err := rq.Call(ctx, ipc.MethodMachines, nil, out); err != nil {
+		return err
+	}
+	paired := out.Peers[:0]
+	for _, p := range out.Peers {
+		if !p.Local {
+			paired = append(paired, p)
+		}
+	}
+	out.Peers = paired
+	return nil
+}
+
 func loadDevices(ctx context.Context, rq *Request) (any, error) {
 	var r ipc.PeerListResult
-	if err := rq.Call(ctx, ipc.MethodMachines, nil, &r); err != nil {
+	if err := pairedMachines(ctx, rq, &r); err != nil {
 		return nil, err
 	}
 	return r, nil

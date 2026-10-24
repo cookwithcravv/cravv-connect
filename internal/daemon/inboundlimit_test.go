@@ -152,7 +152,7 @@ func TestInboundLimiterTaskUpdates(t *testing.T) {
 	if errs[0] != nil || errs[1] != nil || !errors.Is(errs[2], ErrInboundFlood) {
 		t.Fatalf("errs = %v, want nil, nil, ErrInboundFlood", errs)
 	}
-	if got, _ := e.st.GetTask(ctx, id); got.State != core.TaskClaimed {
+	if got, _ := getTask(ctx, e.st, id); got.State != core.TaskClaimed {
 		t.Fatalf("task state %s, want claimed (the dropped update is not applied)", got.State)
 	}
 	if n, _, _ := e.inbox.LinkUnread(ctx, e.session.ID, e.link.ID); n != 2 {

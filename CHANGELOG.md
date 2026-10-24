@@ -6,6 +6,25 @@ change behaviour or wire formats, and the notes say so.
 
 ## Unreleased
 
+### Added
+
+- Chats on the same machine can link to each other: type `/cravv` in both,
+  then ask one to "connect to local/<session>". `local` is this machine;
+  the link works like a link between machines (accepted in the other
+  chat, the same levels and approvals, chat, tasks and files, restrict,
+  disconnect, kill switch), never uses the relay, and works offline or
+  with no relay configured. What arrives is still wrapped as
+  `<remote_message from="local" ...>`. `machines` lists `local` first and
+  `sessions local` lists the other chats that are shared and not private.
+  A chat cannot link to itself, and managed sessions are not offered
+  locally. The alias `local` is reserved: an upgrade renames a paired
+  machine that had it to `peer-<id>` (or `peer-<id>-<n>` when that is taken).
+
+### Changed
+
+- The store keys tasks and files by peer and ID (a schema migration on the
+  first start), since both ends of a same-machine link share their IDs.
+
 ### Fixed
 
 - `pair`, sends and other relay requests failing with `relay: internal` after

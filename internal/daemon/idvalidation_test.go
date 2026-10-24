@@ -40,7 +40,7 @@ func TestHostileTaskIDsRejected(t *testing.T) {
 		env := d2Env(t, peer, core.KindTaskCreate, e.link.ID, core.TaskCreateBody{TaskID: bad, Instructions: "x"})
 		requireRejected(t, "task.create "+bad, e.tasks.HandleCreate(lctx, peer, env))
 		requireRejected(t, "rejected task.create "+bad, e.tasks.RejectCreate(lctx, peer, env))
-		if _, err := e.st.GetTask(ctx, bad); !errors.Is(err, core.ErrNotFound) {
+		if _, err := getTask(ctx, e.st, bad); !errors.Is(err, core.ErrNotFound) {
 			t.Fatalf("hostile task %q stored: %v", bad, err)
 		}
 		if n, _ := e.tasks.PendingApprovals(ctx); n != 0 {
@@ -67,7 +67,7 @@ func TestHostileTaskFileIDsRejected(t *testing.T) {
 	env := d2Env(t, e.peer, core.KindTaskCreate, e.link.ID, core.TaskCreateBody{
 		TaskID: id, Instructions: "x", Files: []core.FileRef{{FileID: "F\x1b[8m", Name: "a.txt", Size: 1}}})
 	requireRejected(t, "task.create with a hostile file id", e.tasks.HandleCreate(withLink(ctx, e.link), e.peer, env))
-	if _, err := e.st.GetTask(ctx, id); !errors.Is(err, core.ErrNotFound) {
+	if _, err := getTask(ctx, e.st, id); !errors.Is(err, core.ErrNotFound) {
 		t.Fatalf("task with hostile file id stored: %v", err)
 	}
 }
@@ -89,7 +89,7 @@ func TestHostileFileOfferIDsRejected(t *testing.T) {
 		env := d2Env(t, peer, core.KindFileOffer, e.te.link.ID, body)
 		requireRejected(t, "file.offer "+name, e.files.HandleOffer(withLink(ctx, e.te.link), peer, env))
 		e.files.Wait()
-		if _, err := e.te.st.GetFile(ctx, body.FileID); !errors.Is(err, core.ErrNotFound) {
+		if _, err := getFile(ctx, e.te.st, body.FileID); !errors.Is(err, core.ErrNotFound) {
 			t.Fatalf("%s: offer stored: %v", name, err)
 		}
 	}

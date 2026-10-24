@@ -30,10 +30,14 @@ func (v Visibility) Valid() bool {
 }
 
 // Includes reports whether the machine may see the session. An invalid
-// visibility includes nobody.
+// visibility includes nobody. Other chats on this machine (the local peers)
+// see every session that is not private.
 func (v Visibility) Includes(id MachineID) bool {
 	if !v.Valid() {
 		return false
+	}
+	if IsLocal(id) {
+		return v.Mode != VisibilityPrivate
 	}
 	switch v.Mode {
 	case VisibilityAllPeers:

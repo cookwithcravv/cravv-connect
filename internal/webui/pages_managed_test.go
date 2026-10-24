@@ -21,7 +21,7 @@ func managedDaemon(t *testing.T) *fakeDaemon {
 		{Machine: "mac", Label: "trainer", Folder: "/srv/<b>train</b>", RunMode: "shell", Permission: "tasks-auto",
 			MaxConcurrent: 2, RunsPerHour: 30, RunsPerDay: 200, RunTimeoutS: 1800, IdleTimeoutS: 7200},
 	}})
-	fd.reply(ipc.MethodMachines, ipc.GateAllowWhenKilled, ipc.PeerListResult{Peers: []ipc.PeerView{{Alias: "mac"}}})
+	fd.reply(ipc.MethodMachines, ipc.GateAllowWhenKilled, ipc.PeerListResult{Peers: []ipc.PeerView{{Alias: "local", Local: true}, {Alias: "mac"}}})
 	fd.reply(ipc.MethodManagedClose, ipc.GateAllowWhenKilled, nil)
 	fd.handle(ipc.MethodOffersSet, ipc.GateUnlock, func(_ *ipc.ConnState, raw json.RawMessage) (any, error) {
 		var p ipc.OfferSetParams
@@ -45,6 +45,9 @@ func TestManagedPageShowsSessionsAndOffers(t *testing.T) {
 		`<option value="mac">mac</option>`, `<option value="edit-in-folder">edit-in-folder</option>`,
 		"Run mode shell: the peer can run commands as your user on this machine.",
 		"A shell run can do anything your user can, including talking to the local cravv-connect daemon without a token, reading ~/.cravv-connect, and editing your ~/.claude settings.")
+	if strings.Contains(page, `<option value="local">`) {
+		t.Fatal("offers can be made to this machine")
+	}
 	if strings.Contains(page, `<option value="tasks-ask">`) {
 		t.Fatal("tasks-ask is offered for a managed session, which has no human to ask")
 	}

@@ -83,7 +83,7 @@ func loadManaged(ctx context.Context, rq *Request) (any, error) {
 			o.MaxConcurrent, o.RunsPerHour, o.RunsPerDay, time.Duration(o.RunTimeoutS)*time.Second, time.Duration(o.IdleTimeoutS)*time.Second)})
 	}
 	var peers ipc.PeerListResult
-	if err := rq.Call(ctx, ipc.MethodMachines, nil, &peers); err != nil {
+	if err := pairedMachines(ctx, rq, &peers); err != nil {
 		return d, err
 	}
 	d.Peers = peers.Peers

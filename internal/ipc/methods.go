@@ -271,6 +271,9 @@ type PeerView struct {
 	// LastSeen is when the peer was last heard from since the daemon
 	// started; zero (omitted) if it has not been.
 	LastSeen time.Time `json:"last_seen,omitzero"`
+	// Local marks the entry machines lists first: this machine, alias
+	// "local", whose other chats a session can link to (local/<session>).
+	Local bool `json:"local,omitempty"`
 }
 
 type ApprovalView struct {

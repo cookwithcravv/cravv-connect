@@ -25,9 +25,10 @@ type LinkSessions interface {
 	VisibleTo(ctx context.Context, id string, peer core.MachineID) (store.SharedSession, error)
 }
 
-// Directory lists a peer's visible sessions. Implemented by *Discovery.
+// Directory lists the sessions a machine lets the shared session caller
+// see ("local": the other chats on this machine). Implemented by *Discovery.
 type Directory interface {
-	List(ctx context.Context, machine string) (store.Peer, core.SessionsListedBody, error)
+	ListFor(ctx context.Context, caller, machine string) (store.Peer, core.SessionsListedBody, error)
 }
 
 // SessionInbox stores an item for exactly one shared session. Implemented by *InboxService.
@@ -94,7 +95,9 @@ type LinkService struct {
 	mu     sync.Mutex
 	closes []LinkCloseObserver
 	lowers []LinkLowerObserver
-	sent   map[string]string // pending outgoing link ID -> its link.request message ID
+	// sent maps a pending outgoing link to its link.request message ID. It is
+	// keyed by peer too: both ends of a same-machine link share the link ID.
+	sent map[linkKey]string
 }
 
 // NewLinkService builds a LinkService.
@@ -143,10 +146,17 @@ func (s *LinkService) Connect(ctx context.Context, sessionID, target string, pro
 	if !ok || machine == "" || name == "" {
 		return store.Link{}, ErrBadTarget
 	}
+	local := isLocalName(machine)
 	if label, ok := strings.CutPrefix(name, offerTarget); ok {
+		if local {
+			return store.Link{}, ErrLocalManaged
+		}
 		return s.connectOffer(ctx, sess, machine, label, proposed, note)
 	}
-	peer, listed, err := s.d.Directory.List(ctx, machine)
+	if local && name == sess.Name {
+		return store.Link{}, ErrSelfLink
+	}
+	peer, listed, err := s.d.Directory.ListFor(ctx, sess.ID, machine)
 	if err != nil {
 		return store.Link{}, err
 	}
@@ -159,6 +169,9 @@ func (s *LinkService) Connect(ctx context.Context, sessionID, target string, pro
 	}
 	if remote == nil {
 		return store.Link{}, fmt.Errorf("session %s on %s: %w", name, peer.Alias, core.ErrNotFound)
+	}
+	if core.IsLocal(peer.MachineID) && remote.SessionID == sess.ID {
+		return store.Link{}, ErrSelfLink
 	}
 	now := s.d.Clock.Now()
 	l, err := s.d.Links.InsertLink(ctx, store.Link{
@@ -195,19 +208,20 @@ func (s *LinkService) sendRequest(ctx context.Context, l store.Link, body core.L
 	}
 	s.mu.Lock()
 	if s.sent == nil {
-		s.sent = map[string]string{}
+		s.sent = map[linkKey]string{}
 	}
-	s.sent[l.ID] = msgID
+	s.sent[linkKey{l.Peer, l.ID}] = msgID
 	s.mu.Unlock()
 	return nil
 }
 
-// takeRequest forgets and returns the link.request message ID of link id.
-func (s *LinkService) takeRequest(id string) (string, bool) {
+// takeRequest forgets and returns the link.request message ID of link l.
+func (s *LinkService) takeRequest(l store.Link) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	msgID, ok := s.sent[id]
-	delete(s.sent, id)
+	k := linkKey{l.Peer, l.ID}
+	msgID, ok := s.sent[k]
+	delete(s.sent, k)
 	return msgID, ok
 }
 
@@ -252,10 +266,13 @@ func (s *LinkService) HandleRequest(ctx context.Context, peer store.Peer, env co
 		return s.reject(ctx, peer, b.LinkID, core.RejectBusy)
 	}
 	if b.OfferID != "" {
+		if core.IsLocal(peer.MachineID) { // no managed sessions for local
+			return s.reject(ctx, peer, b.LinkID, core.RejectNotFound)
+		}
 		return s.acceptOffer(ctx, peer, b, from)
 	}
 	sess, err := s.d.Sessions.VisibleTo(ctx, b.ToSessionID, peer.MachineID)
-	if err != nil {
+	if err != nil || core.IsLocal(peer.MachineID) && from.ID == sess.ID { // no session links to itself
 		return s.reject(ctx, peer, b.LinkID, core.RejectNotFound)
 	}
 	l, err := s.d.Links.InsertLink(ctx, store.Link{
@@ -411,7 +428,7 @@ func (s *LinkService) HandleAccepted(ctx context.Context, peer store.Peer, env c
 	if err != nil {
 		return Retryable(err)
 	}
-	s.takeRequest(l.ID)
+	s.takeRequest(l)
 	s.recordLink(ctx, audit.EvLinkAccept, l, map[string]any{"permission_out": string(b.GrantedPermission)})
 	s.tell(ctx, l, env.ID, core.KindLinkAccepted, LinkNotice{Event: "accepted", Permission: b.GrantedPermission})
 	return nil
@@ -704,7 +721,7 @@ func (s *LinkService) ExpireDue(ctx context.Context) (int, error) {
 // request timed out, if it is still waiting for the peer's relay mailbox
 // (the peer just paired or set up again), and reports whether it did.
 func (s *LinkService) withdrawUnsent(ctx context.Context, l store.Link) bool {
-	msgID, ok := s.takeRequest(l.ID)
+	msgID, ok := s.takeRequest(l)
 	if !ok || s.d.Unsent == nil {
 		return false
 	}
@@ -750,7 +767,7 @@ func (s *LinkService) closeLink(ctx context.Context, l store.Link, spec closeSpe
 	if err != nil {
 		return l, err
 	}
-	s.takeRequest(l.ID)
+	s.takeRequest(l)
 	var errs []error
 	switch {
 	case spec.reject != "":

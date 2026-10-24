@@ -130,7 +130,7 @@ func (s *TaskService) Create(ctx context.Context, session, projectDir string, li
 	}
 	body := core.TaskCreateBody{TaskID: taskID, Instructions: instructions, Files: files}
 	if _, err := s.d.Sender.SendEnvelope(ctx, l.Peer, core.KindTaskCreate, l.ID, body); err != nil {
-		_, _ = s.d.Tasks.Transition(ctx, taskID, []core.TaskState{core.TaskSent}, func(t *store.Task) error {
+		_, _ = s.d.Tasks.Transition(ctx, l.Peer, taskID, []core.TaskState{core.TaskSent}, func(t *store.Task) error {
 			t.State = core.TaskFailed
 			t.Notes = append(t.Notes, store.TaskNote{At: now, Text: "not sent: " + err.Error()})
 			t.UpdatedAt = now
@@ -193,10 +193,10 @@ func (s *TaskService) handleCreate(ctx context.Context, peer store.Peer, l store
 	if len(body.Instructions) > core.MaxTextBytes {
 		return fmt.Errorf("task %s: %w", body.TaskID, core.ErrTooLarge)
 	}
-	if cur, err := s.d.Tasks.GetTask(ctx, body.TaskID); err == nil {
-		return Retryable(s.redeliverCreate(ctx, cur, l, env.ID))
-	} else if !errors.Is(err, core.ErrNotFound) {
+	if cur, found, err := s.existing(ctx, peer.MachineID, body.TaskID); err != nil {
 		return Retryable(err)
+	} else if found {
+		return Retryable(s.redeliverCreate(ctx, cur, l, env.ID))
 	}
 	now := s.d.Clock.Now()
 	t := store.Task{
@@ -234,6 +234,31 @@ func (s *TaskService) handleCreate(ctx context.Context, peer store.Peer, l store
 		s.sendUpdate(ctx, t, core.TaskUpdateBody{TaskID: t.ID, State: core.TaskRejected, Note: "not permitted"})
 	}
 	return nil
+}
+
+// existing returns a stored task with the ID a peer's task.create names, if
+// any: one this peer sent, or another peer's under the same ID (which
+// redeliverCreate then ignores, as an ID is never reused). The sending
+// end's own row on a same-machine link (the mirror peer's) does not count.
+func (s *TaskService) existing(ctx context.Context, from core.MachineID, id string) (store.Task, bool, error) {
+	ts, err := s.d.Tasks.ListTasks(ctx, store.TaskFilter{ID: id})
+	if err != nil {
+		return store.Task{}, false, err
+	}
+	var other *store.Task
+	for i, t := range ts {
+		switch {
+		case t.Peer == from:
+			return t, true, nil
+		case core.IsLocal(from) && t.Peer == core.Mirror(from):
+		default:
+			other = &ts[i]
+		}
+	}
+	if other != nil {
+		return *other, true, nil
+	}
+	return store.Task{}, false, nil
 }
 
 // tellHeld delivers the approval notice for a held task to its session.
@@ -313,9 +338,44 @@ func (s *TaskService) sendUpdate(ctx context.Context, t store.Task, body core.Ta
 	_, _ = s.d.Sender.SendEnvelope(ctx, t.Peer, core.KindTaskUpdate, t.LinkID, body)
 }
 
+// find returns the task with this ID that prefer picks. Both ends of a
+// same-machine link keep a row for the same task ID (one per local peer):
+// the preferred row wins, otherwise the only row there is. Several rows
+// and none preferred look missing.
+func (s *TaskService) find(ctx context.Context, id string, prefer func(store.Task) bool) (store.Task, error) {
+	ts, err := s.d.Tasks.ListTasks(ctx, store.TaskFilter{ID: id})
+	if err != nil {
+		return store.Task{}, err
+	}
+	for _, t := range ts {
+		if prefer(t) {
+			return t, nil
+		}
+	}
+	if len(ts) == 1 {
+		return ts[0], nil
+	}
+	return store.Task{}, fmt.Errorf("task %s: %w", id, core.ErrNotFound)
+}
+
+// sessionTask returns the task the session sees under this ID: the one it
+// created or the one sent to it.
+func (s *TaskService) sessionTask(ctx context.Context, session, id string) (store.Task, error) {
+	return s.find(ctx, id, func(t store.Task) bool {
+		return t.Direction == store.TaskOutbound && t.FromSession == session ||
+			t.Direction == store.TaskInbound && t.ToSession == session
+	})
+}
+
+// heldTask returns the task with this ID a human decides on: the inbound
+// one (on a same-machine link the sender's mirror has the same ID).
+func (s *TaskService) heldTask(ctx context.Context, id string) (store.Task, error) {
+	return s.find(ctx, id, func(t store.Task) bool { return t.Direction == store.TaskInbound })
+}
+
 // inboundTask returns an inbound task of the session; any other task looks missing.
 func (s *TaskService) inboundTask(ctx context.Context, session, id string) (store.Task, error) {
-	t, err := s.d.Tasks.GetTask(ctx, id)
+	t, err := s.sessionTask(ctx, session, id)
 	if err != nil {
 		return t, err
 	}
@@ -328,11 +388,12 @@ func (s *TaskService) inboundTask(ctx context.Context, session, id string) (stor
 // Claim gives a queued task to the session it was sent to. Only that
 // session sees it, but claiming stays atomic and explicit.
 func (s *TaskService) Claim(ctx context.Context, session, id string) (store.Task, error) {
-	if _, err := s.inboundTask(ctx, session, id); err != nil {
+	in, err := s.inboundTask(ctx, session, id)
+	if err != nil {
 		return store.Task{}, err
 	}
 	now := s.d.Clock.Now()
-	t, err := s.d.Tasks.Transition(ctx, id, []core.TaskState{core.TaskQueued}, func(t *store.Task) error {
+	t, err := s.d.Tasks.Transition(ctx, in.Peer, id, []core.TaskState{core.TaskQueued}, func(t *store.Task) error {
 		t.State = core.TaskClaimed
 		t.ClaimedBy = session
 		t.ExpiresAt = time.Time{}
@@ -340,7 +401,7 @@ func (s *TaskService) Claim(ctx context.Context, session, id string) (store.Task
 		return nil
 	})
 	if errors.Is(err, core.ErrBadTransition) {
-		cur, gerr := s.d.Tasks.GetTask(ctx, id)
+		cur, gerr := s.d.Tasks.GetTask(ctx, in.Peer, id)
 		if gerr != nil {
 			return cur, gerr
 		}
@@ -360,11 +421,12 @@ func (s *TaskService) Claim(ctx context.Context, session, id string) (store.Task
 }
 
 func (s *TaskService) claimerTransition(ctx context.Context, session, id string, mutate func(t *store.Task)) (store.Task, error) {
-	if _, err := s.inboundTask(ctx, session, id); err != nil {
+	in, err := s.inboundTask(ctx, session, id)
+	if err != nil {
 		return store.Task{}, err
 	}
 	now := s.d.Clock.Now()
-	return s.d.Tasks.Transition(ctx, id, claimedStates, func(t *store.Task) error {
+	return s.d.Tasks.Transition(ctx, in.Peer, id, claimedStates, func(t *store.Task) error {
 		if t.ClaimedBy != session {
 			return core.ErrNotPermitted
 		}
@@ -420,7 +482,7 @@ func (s *TaskService) Complete(ctx context.Context, session, projectDir, id, res
 		}
 	}
 	if len(files) > 0 {
-		t, err = s.d.Tasks.Transition(ctx, id, []core.TaskState{core.TaskDone}, func(t *store.Task) error {
+		t, err = s.d.Tasks.Transition(ctx, t.Peer, id, []core.TaskState{core.TaskDone}, func(t *store.Task) error {
 			t.ResultFiles = files
 			return nil
 		})
@@ -455,7 +517,7 @@ func (s *TaskService) Fail(ctx context.Context, session, id, reason string) (sto
 
 // Cancel is sender-side only: the session that created the task cancels it.
 func (s *TaskService) Cancel(ctx context.Context, session, id string) (store.Task, error) {
-	cur, err := s.d.Tasks.GetTask(ctx, id)
+	cur, err := s.sessionTask(ctx, session, id)
 	if err != nil {
 		return cur, err
 	}
@@ -463,7 +525,7 @@ func (s *TaskService) Cancel(ctx context.Context, session, id string) (store.Tas
 		return store.Task{}, core.ErrNotFound
 	}
 	now := s.d.Clock.Now()
-	t, err := s.d.Tasks.Transition(ctx, id, activeOutbound, func(t *store.Task) error {
+	t, err := s.d.Tasks.Transition(ctx, cur.Peer, id, activeOutbound, func(t *store.Task) error {
 		t.State = core.TaskCancelled
 		t.UpdatedAt = now
 		return nil
@@ -488,7 +550,7 @@ func (s *TaskService) HandleCancel(ctx context.Context, peer store.Peer, env cor
 	if err := checkPeerIDs("task.cancel", body.TaskID, nil); err != nil {
 		return err
 	}
-	cur, err := s.d.Tasks.GetTask(ctx, body.TaskID)
+	cur, err := s.d.Tasks.GetTask(ctx, peer.MachineID, body.TaskID)
 	if errors.Is(err, core.ErrNotFound) {
 		return nil
 	}
@@ -499,7 +561,7 @@ func (s *TaskService) HandleCancel(ctx context.Context, peer store.Peer, env cor
 		return nil // a peer may only cancel its own tasks, on their own link
 	}
 	now := s.d.Clock.Now()
-	t, err := s.d.Tasks.Transition(ctx, body.TaskID, activeInbound, func(t *store.Task) error {
+	t, err := s.d.Tasks.Transition(ctx, peer.MachineID, body.TaskID, activeInbound, func(t *store.Task) error {
 		t.State = core.TaskCancelled
 		t.Notes = append(t.Notes, store.TaskNote{At: now, Text: "cancelled by sender", MsgID: env.ID})
 		t.UpdatedAt = now
@@ -508,7 +570,7 @@ func (s *TaskService) HandleCancel(ctx context.Context, peer store.Peer, env cor
 	if errors.Is(err, core.ErrBadTransition) {
 		// Already finished, or cancelled by this message on an earlier attempt
 		// that failed before the claimer was told: tell it now.
-		t, err = s.d.Tasks.GetTask(ctx, body.TaskID)
+		t, err = s.d.Tasks.GetTask(ctx, peer.MachineID, body.TaskID)
 		if err != nil {
 			return Retryable(err)
 		}
@@ -551,7 +613,7 @@ func (s *TaskService) HandleUpdate(ctx context.Context, peer store.Peer, env cor
 	if len(body.Note) > core.MaxTextBytes || len(body.Result) > core.MaxTextBytes {
 		return fmt.Errorf("task.update %s: %w", body.TaskID, core.ErrTooLarge)
 	}
-	cur, err := s.d.Tasks.GetTask(ctx, body.TaskID)
+	cur, err := s.d.Tasks.GetTask(ctx, peer.MachineID, body.TaskID)
 	if errors.Is(err, core.ErrNotFound) {
 		return nil
 	}
@@ -569,7 +631,7 @@ func (s *TaskService) HandleUpdate(ctx context.Context, peer store.Peer, env cor
 		return nil
 	}
 	now := s.d.Clock.Now()
-	t, err := s.d.Tasks.Transition(ctx, body.TaskID, activeOutbound, func(t *store.Task) error {
+	t, err := s.d.Tasks.Transition(ctx, peer.MachineID, body.TaskID, activeOutbound, func(t *store.Task) error {
 		if mirrorRank[body.State] >= mirrorRank[t.State] {
 			t.State = body.State
 		}
@@ -592,7 +654,7 @@ func (s *TaskService) HandleUpdate(ctx context.Context, peer store.Peer, env cor
 		// Already terminal here. Either another update or a local cancel ended
 		// it (ignore this one), or this very update did on an earlier attempt
 		// that failed before the session was told (tell it now).
-		t, err = s.d.Tasks.GetTask(ctx, body.TaskID)
+		t, err = s.d.Tasks.GetTask(ctx, peer.MachineID, body.TaskID)
 		if err != nil {
 			return Retryable(err)
 		}
@@ -614,7 +676,7 @@ func (s *TaskService) HandleUpdate(ctx context.Context, peer store.Peer, env cor
 // task, including another session's, looks like it does not exist, so
 // agents never read instructions no human approved or another session's work.
 func (s *TaskService) Get(ctx context.Context, session, id string) (store.Task, error) {
-	t, err := s.d.Tasks.GetTask(ctx, id)
+	t, err := s.sessionTask(ctx, session, id)
 	if err != nil {
 		return store.Task{}, err
 	}
@@ -659,7 +721,7 @@ func (s *TaskService) Decide(ctx context.Context, id string, approve bool, auth 
 	if approve && auth < AuthChat {
 		return core.ErrAuthRequired
 	}
-	cur, err := s.d.Tasks.GetTask(ctx, id)
+	cur, err := s.heldTask(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -672,7 +734,7 @@ func (s *TaskService) Decide(ctx context.Context, id string, approve bool, auth 
 		}
 	}
 	now := s.d.Clock.Now()
-	t, err := s.d.Tasks.Transition(ctx, id, []core.TaskState{core.TaskAwaitingApproval}, func(t *store.Task) error {
+	t, err := s.d.Tasks.Transition(ctx, cur.Peer, id, []core.TaskState{core.TaskAwaitingApproval}, func(t *store.Task) error {
 		if approve {
 			t.State = core.TaskQueued
 			t.ExpiresAt = now.Add(core.UnclaimedExpiry)
@@ -702,7 +764,7 @@ func (s *TaskService) Decide(ctx context.Context, id string, approve bool, auth 
 // DecideVia asks the human through d whether to approve a held task and
 // applies the answer with AuthChat (v2 spec 7.2).
 func (s *TaskService) DecideVia(ctx context.Context, d Decider, id string) (store.Task, error) {
-	t, err := s.d.Tasks.GetTask(ctx, id)
+	t, err := s.heldTask(ctx, id)
 	if err != nil {
 		return t, err
 	}
@@ -720,7 +782,7 @@ func (s *TaskService) DecideVia(ctx context.Context, d Decider, id string) (stor
 	if err := s.Decide(ctx, id, ans.Accept, AuthChat); err != nil {
 		return t, err
 	}
-	return s.d.Tasks.GetTask(ctx, id)
+	return s.d.Tasks.GetTask(ctx, t.Peer, id)
 }
 
 // checkLinkForApproval refuses an approval when the task's link is no
@@ -746,7 +808,7 @@ func (s *TaskService) PeerCutOff(ctx context.Context, peer store.Peer, reason st
 	}
 	now := s.d.Clock.Now()
 	for _, cand := range ts {
-		t, err := s.d.Tasks.Transition(ctx, cand.ID, []core.TaskState{core.TaskAwaitingApproval}, func(t *store.Task) error {
+		t, err := s.d.Tasks.Transition(ctx, cand.Peer, cand.ID, []core.TaskState{core.TaskAwaitingApproval}, func(t *store.Task) error {
 			t.State = core.TaskRejected
 			t.ExpiresAt = time.Time{}
 			t.Notes = append(t.Notes, store.TaskNote{At: now, Text: reason})
@@ -773,7 +835,7 @@ func (s *TaskService) ExpireDue(ctx context.Context) (int, error) {
 	}
 	n := 0
 	for _, cand := range ts {
-		t, err := s.d.Tasks.Transition(ctx, cand.ID, pendingStates, func(t *store.Task) error {
+		t, err := s.d.Tasks.Transition(ctx, cand.Peer, cand.ID, pendingStates, func(t *store.Task) error {
 			t.State = core.TaskExpired
 			t.UpdatedAt = now
 			return nil
@@ -816,7 +878,7 @@ func (s *TaskService) failTasksFrom(ctx context.Context, ts []store.Task, from [
 	now := s.d.Clock.Now()
 	var failed []store.Task
 	for _, cand := range ts {
-		t, err := s.d.Tasks.Transition(ctx, cand.ID, from, func(t *store.Task) error {
+		t, err := s.d.Tasks.Transition(ctx, cand.Peer, cand.ID, from, func(t *store.Task) error {
 			t.State = core.TaskFailed
 			t.ExpiresAt = time.Time{}
 			t.Notes = append(t.Notes, store.TaskNote{At: now, Text: reason})
@@ -877,7 +939,7 @@ func (s *TaskService) LinkLowered(ctx context.Context, l store.Link) error {
 	}
 	now := s.d.Clock.Now()
 	for _, cand := range ts {
-		t, err := s.d.Tasks.Transition(ctx, cand.ID, pendingStates, func(t *store.Task) error {
+		t, err := s.d.Tasks.Transition(ctx, cand.Peer, cand.ID, pendingStates, func(t *store.Task) error {
 			t.State = core.TaskRejected
 			t.UpdatedAt = now
 			return nil

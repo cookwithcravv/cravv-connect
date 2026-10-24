@@ -18,6 +18,7 @@ func devicesDaemon(t *testing.T) *fakeDaemon {
 	fd := newFakeDaemon(t)
 	seen := time.Date(2026, 9, 26, 11, 58, 0, 0, time.UTC)
 	fd.reply(ipc.MethodMachines, ipc.GateAllowWhenKilled, ipc.PeerListResult{Peers: []ipc.PeerView{
+		{Alias: "local", MachineID: "THISMACHINEID", Online: true, Local: true}, // not a device
 		{Alias: "gpu-box", MachineID: "GPUMACHINEID0000000000", Online: true, LastSeen: seen, PairedAt: seen.Add(-time.Hour)},
 		{Alias: "old-mac", MachineID: "OLDMAC", Paused: true},
 	}})
@@ -44,6 +45,10 @@ func TestDevicesPageListsMachines(t *testing.T) {
 		"<td>old-mac</td>", "<td>paused by you</td>", `action="/devices/resume"`, `action="/devices/pause"`,
 		`data-confirm="Unpair gpu-box? Its links close, and it must pair again to reconnect."`,
 		`action="/devices/pair"`, `action="/devices/join"`)
+	// This machine ("local", for links between its own chats) is not a device.
+	if strings.Contains(page, "<td>local</td>") || strings.Contains(page, "THISMACHINEID") {
+		t.Fatalf("this machine listed as a device:\n%s", page)
+	}
 }
 
 // Pause, resume and unpair need no password (the daemon's gates), and name
