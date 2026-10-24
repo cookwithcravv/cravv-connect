@@ -381,10 +381,10 @@ func (s *FileService) handleOffer(ctx context.Context, peer store.Peer, l store.
 	if err := checkGateDecision(ctx, decision, core.KindFileOffer, b.FileID); err != nil {
 		return err
 	}
-	if cur, err := s.d.Files.GetFile(ctx, peer.MachineID, b.FileID); err == nil {
-		return Retryable(s.redeliverOffer(ctx, peer, l, cur, env.ID))
-	} else if !errors.Is(err, core.ErrNotFound) {
+	if cur, found, err := s.existing(ctx, peer.MachineID, b.FileID); err != nil {
 		return Retryable(err)
+	} else if found {
+		return Retryable(s.redeliverOffer(ctx, peer, l, cur, env.ID))
 	}
 	local, err := pathguard.InboundPath(s.d.FilesDir, peer.Alias, env.ID, b.Name)
 	if err != nil {
@@ -418,6 +418,28 @@ func (s *FileService) handleOffer(ctx context.Context, peer store.Peer, l store.
 	}
 	s.startDownload(rec.Peer, rec.FileID)
 	return nil
+}
+
+// existing returns a stored record with the file ID a peer's file.offer
+// names, if any: one from this peer, or another peer's under the same ID
+// (which redeliverOffer then ignores). The sending end's own record on a
+// same-machine link (the mirror peer's) does not count.
+func (s *FileService) existing(ctx context.Context, from core.MachineID, id string) (store.FileRecord, bool, error) {
+	if cur, err := s.d.Files.GetFile(ctx, from, id); err == nil {
+		return cur, true, nil
+	} else if !errors.Is(err, core.ErrNotFound) {
+		return store.FileRecord{}, false, err
+	}
+	all, err := s.d.Files.ListFiles(ctx)
+	if err != nil {
+		return store.FileRecord{}, false, err
+	}
+	for _, f := range all {
+		if f.FileID == id && !(core.IsLocal(from) && f.Peer == core.Mirror(from)) {
+			return f, true, nil
+		}
+	}
+	return store.FileRecord{}, false, nil
 }
 
 // redeliverOffer handles a file.offer whose record already exists. When it is a

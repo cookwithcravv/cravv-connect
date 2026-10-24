@@ -193,10 +193,10 @@ func (s *TaskService) handleCreate(ctx context.Context, peer store.Peer, l store
 	if len(body.Instructions) > core.MaxTextBytes {
 		return fmt.Errorf("task %s: %w", body.TaskID, core.ErrTooLarge)
 	}
-	if cur, err := s.d.Tasks.GetTask(ctx, peer.MachineID, body.TaskID); err == nil {
-		return Retryable(s.redeliverCreate(ctx, cur, l, env.ID))
-	} else if !errors.Is(err, core.ErrNotFound) {
+	if cur, found, err := s.existing(ctx, peer.MachineID, body.TaskID); err != nil {
 		return Retryable(err)
+	} else if found {
+		return Retryable(s.redeliverCreate(ctx, cur, l, env.ID))
 	}
 	now := s.d.Clock.Now()
 	t := store.Task{
@@ -234,6 +234,31 @@ func (s *TaskService) handleCreate(ctx context.Context, peer store.Peer, l store
 		s.sendUpdate(ctx, t, core.TaskUpdateBody{TaskID: t.ID, State: core.TaskRejected, Note: "not permitted"})
 	}
 	return nil
+}
+
+// existing returns a stored task with the ID a peer's task.create names, if
+// any: one this peer sent, or another peer's under the same ID (which
+// redeliverCreate then ignores, as an ID is never reused). The sending
+// end's own row on a same-machine link (the mirror peer's) does not count.
+func (s *TaskService) existing(ctx context.Context, from core.MachineID, id string) (store.Task, bool, error) {
+	ts, err := s.d.Tasks.ListTasks(ctx, store.TaskFilter{ID: id})
+	if err != nil {
+		return store.Task{}, false, err
+	}
+	var other *store.Task
+	for i, t := range ts {
+		switch {
+		case t.Peer == from:
+			return t, true, nil
+		case core.IsLocal(from) && t.Peer == core.Mirror(from):
+		default:
+			other = &ts[i]
+		}
+	}
+	if other != nil {
+		return *other, true, nil
+	}
+	return store.Task{}, false, nil
 }
 
 // tellHeld delivers the approval notice for a held task to its session.

@@ -212,6 +212,51 @@ func TestLocalLinkLifecycleAndChat(t *testing.T) {
 	}
 }
 
+// Both ends of a same-machine link share its ID: the link.request the
+// requester remembers is keyed by peer too, so closing the accepting end
+// cannot forget the requesting end's.
+func TestLinkRequestsRememberedPerPeer(t *testing.T) {
+	ctx := context.Background()
+	s := NewLinkService(LinkDeps{Sender: &recordingSender{}, Clock: core.NewFakeClock(testEpoch)})
+	out := store.Link{Peer: core.LocalB, ID: core.NewID()}
+	if err := s.sendRequest(ctx, out, core.LinkRequestBody{LinkID: out.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.takeRequest(store.Link{Peer: core.LocalA, ID: out.ID}); ok {
+		t.Fatal("the accepting end took the requester's link.request")
+	}
+	if _, ok := s.takeRequest(out); !ok {
+		t.Fatal("the requester's link.request was forgotten")
+	}
+}
+
+// Keying tasks by peer changes nothing between machines: a task.create
+// from one machine that reuses another machine's task ID is still ignored.
+func TestTaskIDOfAnotherMachineStillIgnored(t *testing.T) {
+	ctx := context.Background()
+	d := localDaemon(t)
+	gpu, mac := newTestPeer(t, "gpu-box"), newTestPeer(t, "mac")
+	mustPut(t, d.store, gpu.rec)
+	mustPut(t, d.store, mac.rec)
+	sess := d2Share(t, d.Shared(), "lead")
+	lg := d2Link(t, d.store, gpu.rec, sess, "trainer", core.PermTasksAuto, core.PermMessages)
+	lm := d2Link(t, d.store, mac.rec, sess, "other", core.PermTasksAuto, core.PermMessages)
+	id := core.NewID()
+	for _, c := range []struct {
+		p store.Peer
+		l store.Link
+	}{{gpu.rec, lg}, {mac.rec, lm}} {
+		env := d2Env(t, c.p, core.KindTaskCreate, c.l.ID, core.TaskCreateBody{TaskID: id, Instructions: "from " + c.p.Alias})
+		if err := d.Tasks().HandleCreate(withLink(ctx, c.l), c.p, env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := d.store.ListTasks(ctx, store.TaskFilter{ID: id})
+	if err != nil || len(rows) != 1 || rows[0].Peer != gpu.rec.MachineID {
+		t.Fatalf("rows %+v, %v", rows, err)
+	}
+}
+
 // localPair links lead (requester) and trainer at perm and returns both sides.
 func localPair(t *testing.T, d *Daemon, perm core.Permission) (lead, trainer store.SharedSession, leadDir, trainerDir string, out, in store.Link) {
 	t.Helper()
