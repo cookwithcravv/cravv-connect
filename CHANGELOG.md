@@ -18,7 +18,7 @@ change behaviour or wire formats, and the notes say so.
   `sessions local` lists the other chats that are shared and not private.
   A chat cannot link to itself, and managed sessions are not offered
   locally. The alias `local` is reserved: an upgrade renames a paired
-  machine that had it to `peer-<id>`.
+  machine that had it to `peer-<id>` (or `peer-<id>-<n>` when that is taken).
 
 ### Changed
 

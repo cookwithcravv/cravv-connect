@@ -256,7 +256,8 @@ ALTER TABLE links ADD COLUMN presence_away_at INTEGER NOT NULL DEFAULT 0;
 	// Same-machine links: both ends of a link between two chats on this
 	// machine live in this database and share task and file IDs, so tasks
 	// and files are keyed by (peer, id). The alias "local" now names this
-	// machine: a paired machine that had it is renamed.
+	// machine: a paired machine that had it is renamed to peer-<6 chars of its
+	// ID>, or the first free peer-<6 chars>-<n> (aliases are unique).
 	`
 CREATE TABLE tasks_new (
 	id                TEXT NOT NULL,
@@ -315,7 +316,13 @@ SELECT file_id, direction, peer, msg_id, blob_id, name, size, chunks, sha256, ke
 DROP TABLE files;
 ALTER TABLE files_new RENAME TO files;
 CREATE INDEX files_created ON files(created_at);
-UPDATE peers SET alias = 'peer-' || substr(machine_id, 1, 6) WHERE alias = 'local';
+WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
+UPDATE peers SET alias = (
+	SELECT 'peer-' || substr(peers.machine_id, 1, 6) || CASE WHEN n.i = 1 THEN '' ELSE '-' || n.i END FROM n
+	WHERE NOT EXISTS (SELECT 1 FROM peers q
+		WHERE q.alias = 'peer-' || substr(peers.machine_id, 1, 6) || CASE WHEN n.i = 1 THEN '' ELSE '-' || n.i END)
+	ORDER BY n.i LIMIT 1)
+WHERE alias = 'local';
 `,
 }
 

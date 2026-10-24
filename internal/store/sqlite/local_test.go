@@ -126,6 +126,33 @@ func TestOutboxDueTo(t *testing.T) {
 	}
 }
 
+// The rename off "local" never collides with an alias the human already
+// uses (aliases are unique): it takes the first free numbered variant.
+func TestUpgradeRenamesLocalPeerWithoutCollision(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "store.db")
+	raw := openAtVersion(t, path, 9)
+	for id, alias := range map[string]string{"mlocal1": "local", "mother1": "peer-mlocal", "mother2": "peer-mlocal-2"} {
+		if _, err := raw.ExecContext(ctx, `INSERT INTO peers (machine_id, ik, alias, prekey_json, relay_url, paired_at) VALUES (?, x'00', ?, '{}', '', 1)`, id, alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw.Close()
+	db, err := Open(path)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer db.Close()
+	if p, err := db.GetPeer(ctx, "mlocal1"); err != nil || p.Alias != "peer-mlocal-3" {
+		t.Fatalf("renamed peer %+v, %v", p, err)
+	}
+	for id, alias := range map[core.MachineID]string{"mother1": "peer-mlocal", "mother2": "peer-mlocal-2"} {
+		if p, _ := db.GetPeer(ctx, id); p.Alias != alias {
+			t.Fatalf("%s renamed to %q", id, p.Alias)
+		}
+	}
+}
+
 // Upgrading keys tasks and files by (peer, id), keeps every row, and moves
 // a paired machine off the alias "local", which now names this machine.
 func TestUpgradeKeysTasksAndFilesPerPeer(t *testing.T) {
