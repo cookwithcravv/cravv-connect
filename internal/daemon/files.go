@@ -425,19 +425,22 @@ func (s *FileService) handleOffer(ctx context.Context, peer store.Peer, l store.
 // (which redeliverOffer then ignores). The sending end's own record on a
 // same-machine link (the mirror peer's) does not count.
 func (s *FileService) existing(ctx context.Context, from core.MachineID, id string) (store.FileRecord, bool, error) {
-	if cur, err := s.d.Files.GetFile(ctx, from, id); err == nil {
-		return cur, true, nil
-	} else if !errors.Is(err, core.ErrNotFound) {
-		return store.FileRecord{}, false, err
-	}
-	all, err := s.d.Files.ListFiles(ctx)
+	recs, err := s.d.Files.FilesByID(ctx, id)
 	if err != nil {
 		return store.FileRecord{}, false, err
 	}
-	for _, f := range all {
-		if f.FileID == id && !(core.IsLocal(from) && f.Peer == core.Mirror(from)) {
+	var other *store.FileRecord
+	for i, f := range recs {
+		switch {
+		case f.Peer == from:
 			return f, true, nil
+		case core.IsLocal(from) && f.Peer == core.Mirror(from):
+		default:
+			other = &recs[i]
 		}
+	}
+	if other != nil {
+		return *other, true, nil
 	}
 	return store.FileRecord{}, false, nil
 }

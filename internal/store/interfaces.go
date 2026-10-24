@@ -256,6 +256,8 @@ type FileRecord struct {
 type FileStore interface {
 	PutFile(ctx context.Context, f FileRecord) error // upsert by (Peer, FileID)
 	GetFile(ctx context.Context, peer core.MachineID, id string) (FileRecord, error)
+	// FilesByID returns every record with this file ID (one per peer), oldest first.
+	FilesByID(ctx context.Context, id string) ([]FileRecord, error)
 	ListFiles(ctx context.Context, states ...FileState) ([]FileRecord, error)
 	// UpdateFile reads, mutates and writes the record atomically.
 	// mutate runs inside the store's transaction and MUST NOT call the store

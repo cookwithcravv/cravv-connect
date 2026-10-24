@@ -35,6 +35,24 @@ func (d *DB) GetFile(ctx context.Context, peer core.MachineID, id string) (store
 	return scanFile(d.sql.QueryRowContext(ctx, `SELECT `+fileCols+` FROM files WHERE peer = ? AND file_id = ?`, string(peer), id))
 }
 
+// FilesByID returns every record with this file ID (one per peer), oldest first.
+func (d *DB) FilesByID(ctx context.Context, id string) ([]store.FileRecord, error) {
+	rows, err := d.sql.QueryContext(ctx, `SELECT `+fileCols+` FROM files WHERE file_id = ? ORDER BY created_at, peer`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []store.FileRecord
+	for rows.Next() {
+		f, err := scanFile(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
 // ListFiles returns files in any of states (all files when states is empty), oldest first.
 func (d *DB) ListFiles(ctx context.Context, states ...store.FileState) ([]store.FileRecord, error) {
 	q := `SELECT ` + fileCols + ` FROM files`

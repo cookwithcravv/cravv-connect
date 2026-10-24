@@ -289,6 +289,35 @@ func TestTaskIDOfAnotherMachineStillIgnored(t *testing.T) {
 	}
 }
 
+// The same holds for files: an offer reusing another machine's file ID is
+// ignored (found by ID, with no scan of every record).
+func TestFileIDOfAnotherMachineStillIgnored(t *testing.T) {
+	ctx := context.Background()
+	d := localDaemon(t)
+	gpu, mac := newTestPeer(t, "gpu-box"), newTestPeer(t, "mac")
+	mustPut(t, d.store, gpu.rec)
+	mustPut(t, d.store, mac.rec)
+	sess := d2Share(t, d.Shared(), "lead")
+	lg := d2Link(t, d.store, gpu.rec, sess, "trainer", core.PermMessages, core.PermMessages)
+	lm := d2Link(t, d.store, mac.rec, sess, "other", core.PermMessages, core.PermMessages)
+	id := core.NewID()
+	for _, c := range []struct {
+		p store.Peer
+		l store.Link
+	}{{gpu.rec, lg}, {mac.rec, lm}} {
+		body := core.FileOfferBody{FileID: id, BlobID: "blob1", Name: "a.txt", Size: 3, Chunks: 1,
+			SHA256: make([]byte, 32), Key: make([]byte, 32)}
+		env := d2Env(t, c.p, core.KindFileOffer, c.l.ID, body)
+		if err := d.Files().HandleOffer(withLink(ctx, c.l), c.p, env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recs, err := d.store.FilesByID(ctx, id)
+	if err != nil || len(recs) != 1 || recs[0].Peer != gpu.rec.MachineID {
+		t.Fatalf("records %+v, %v", recs, err)
+	}
+}
+
 // localPair links lead (requester) and trainer at perm and returns both sides.
 func localPair(t *testing.T, d *Daemon, perm core.Permission) (lead, trainer store.SharedSession, leadDir, trainerDir string, out, in store.Link) {
 	t.Helper()

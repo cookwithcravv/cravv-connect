@@ -316,6 +316,7 @@ SELECT file_id, direction, peer, msg_id, blob_id, name, size, chunks, sha256, ke
 DROP TABLE files;
 ALTER TABLE files_new RENAME TO files;
 CREATE INDEX files_created ON files(created_at);
+CREATE INDEX files_id ON files(file_id);
 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 10000)
 UPDATE peers SET alias = (
 	SELECT 'peer-' || substr(peers.machine_id, 1, 6) || CASE WHEN n.i = 1 THEN '' ELSE '-' || n.i END FROM n

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,6 +91,46 @@ func TestFilesKeyedPerPeer(t *testing.T) {
 	all, _ := db.ListFiles(ctx)
 	if len(all) != 2 {
 		t.Fatalf("files %+v", all)
+	}
+}
+
+// FilesByID finds every record with a file ID (one per peer), through an
+// index, so an incoming offer never scans the whole table.
+func TestFilesByID(t *testing.T) {
+	ctx := context.Background()
+	db := newTestDB(t)
+	for _, f := range []store.FileRecord{
+		testFile("F1", store.TaskOutbound, core.LocalB, store.FileSent, 1, t0),
+		testFile("F1", store.TaskInbound, core.LocalA, store.FileDone, 1, t0.Add(time.Second)),
+		testFile("F2", store.TaskInbound, "m1", store.FileDone, 1, t0),
+	} {
+		if err := db.PutFile(ctx, f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := db.FilesByID(ctx, "F1")
+	if err != nil || len(got) != 2 || got[0].Peer != core.LocalB || got[1].Peer != core.LocalA {
+		t.Fatalf("FilesByID(F1) = %+v, %v", got, err)
+	}
+	if got, err := db.FilesByID(ctx, "nope"); err != nil || len(got) != 0 {
+		t.Fatalf("FilesByID(nope) = %+v, %v", got, err)
+	}
+	var plan string
+	rows, err := db.sql.QueryContext(ctx, `EXPLAIN QUERY PLAN SELECT `+fileCols+` FROM files WHERE file_id = ?`, "F1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan += detail + "\n"
+	}
+	if !strings.Contains(plan, "files_id") {
+		t.Fatalf("lookup by file ID does not use the files_id index:\n%s", plan)
 	}
 }
 
