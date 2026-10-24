@@ -485,7 +485,8 @@ it grants nothing else.
 A link connects one session on each machine. The requester mints its
 `link_id` (an ID as in section 1); each side stores the link keyed by
 (remote machine, `link_id`) with its own local number, and derives the
-peer's session only from that record. Each side sets `permission_in`, what
+peer's session only from that record (two sessions on one machine:
+section 5.8). Each side sets `permission_in`, what
 the other side may do to it: `messages` (chat and files), `tasks-ask`
 (also tasks that each need a human decision on this side) or `tasks-auto`
 (also tasks its agent may carry out without asking).
@@ -594,6 +595,39 @@ A session that closes sends `link.closed{session_closed}` on each of its
 links at once, through the outbox, so the peer learns within seconds while
 both machines are online. When a machine drops, the other side marks its
 links away within 150 seconds and closes them after the grace.
+
+### 5.8 Same-machine links
+
+Two sessions on one machine link to each other with the same kinds and
+rules (ipc-v1 section 6.2, machine `local`), but their envelopes never
+leave the daemon: nothing is sealed, nothing goes to the relay, and no
+pairing is involved, so they work offline and with no relay configured.
+This is an implementation choice of one daemon, invisible to peers; no
+other machine ever sees these envelopes.
+
+- The daemon uses two virtual peers, `local.a` and `local.b` (a `.` keeps
+  them apart from real machine IDs). The requesting side stores the link
+  keyed by (`local.b`, `link_id`), the accepting side by (`local.a`,
+  `link_id`). An envelope addressed to one is received as coming from
+  the other, so each side's record answers "which link, which session"
+  exactly as in section 5.6. Both show as `local`.
+- Sending goes through the outbox (section 4.1): order, retries,
+  persistence and the kill switch apply. Instead of sealing, the send loop
+  hands the envelope to the receiving steps of section 4 after the frame
+  would have opened: the ID and timestamp checks, ephemeral kinds,
+  deduplication, the handler with its link gate, and `control.delivered`.
+  A handled envelope leaves the outbox; a retryable failure backs off. The
+  kill switch stops this delivery like any other traffic.
+- Task and file IDs are shared by both sides of such a link, so the daemon
+  keys its task and file records by (peer, ID).
+- Presence (section 5.7) does not run on these links: both sides are the
+  same daemon, and a session that goes away or closes tells the other side
+  with `link.state` or `link.closed`.
+- Files (section 6) go through a local blob store under the daemon's state
+  directory instead of the relay's blobs, with the same chunks, encryption
+  and checks. Received files are saved under `files/local/`.
+- Managed-session offers (`offer_id`) are not available between sessions
+  on one machine, and a session cannot link to itself.
 
 ## 6. Files
 

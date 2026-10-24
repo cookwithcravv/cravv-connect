@@ -8,7 +8,8 @@ all end-to-end encrypted through a relay you deploy.
 - **Session-to-session links.** A chat shares itself as a named session
   (`mac/training`), and a session on a paired machine asks to link with it.
   Everything travels over an accepted link, and nothing on one link is ever
-  visible to another session. A chat may hold several links.
+  visible to another session. A chat may hold several links. Two chats on
+  the same machine can link too (`local/<session>`), with no relay.
 - **The chat is the hub.** What arrives for a chat wakes it, even while it
   is idle, and you accept or reject requests and tasks right in the chat.
 - **You decide what each link allows**: messages only, tasks you approve
@@ -301,6 +302,34 @@ your instructions:
 accepts IDs in its own format, and the CLI and the web UI strip control,
 bidi and invisible characters from anything a peer chose before showing it.
 
+## Chats on the same machine
+
+Two chats on one machine can link to each other the same way, for example
+a chat that plans and a chat that runs experiments in another folder. No
+pairing and no relay are needed; it works offline and with no relay
+configured.
+
+1. Type `/cravv` in both chats and share each one. The chat you connect
+   to must not be `private` (`all-peers` or any `peers:` list lets the
+   other chats on this machine see it).
+2. In one chat, ask: "connect to local/trainer" (`local` is this machine;
+   `trainer` is the other chat's session name). "What sessions are on
+   local?" lists them.
+3. The other chat gets the link request and you accept or reject it there,
+   exactly like a request from another machine: a form, a desktop code, or
+   `cravv-connect link accept <link>`.
+
+The link then carries chat, tasks and files like any other, with the same
+levels (`messages`, `tasks-ask`, `tasks-auto`) and approvals, and
+`restrict`, `disconnect`, `session_close` and the kill switch work on it.
+What one chat sends the other is still wrapped as
+`<remote_message from="local" ...>` and never treated as your
+instructions. Received files are saved under
+`~/.cravv-connect/files/local/`. A chat cannot link to itself, and
+`local/new:<offer>` (a managed session) is refused. `local` is not a paired
+device: it is not in `cravv-connect peers`, cannot be paused or unpaired,
+and no paired machine may use it as its alias.
+
 ## Managed sessions
 
 A machine can run sessions for a paired machine with nobody there, for
@@ -399,7 +428,7 @@ any local process can run the CLI's.
 | `alias <alias> <new-alias>` | Rename a peer locally |
 | `pause <alias>` / `resume-peer <alias>` | Pause a peer (closes its links) or resume it |
 | `unpair <alias> [-y]` | Remove a peer |
-| `sessions <machine>` | The sessions and managed-session offers a paired machine shows this one |
+| `sessions <machine>` | The sessions and managed-session offers a paired machine shows this one; `sessions local` lists the chats on this machine that shared a session that is not private |
 | `links` | Every link on this machine: sessions, peers, permissions, state |
 | `link accept <link> [--permission <level>]` | Accept a link request, at the level asked or lower (password) |
 | `link reject <link>` | Reject a link request |
@@ -429,7 +458,9 @@ State lives in `~/.cravv-connect` (override with `CRAVV_HOME`): `config.toml`,
 `store.db`, `audit.log`, `daemon.log` (rotated: `daemon.log.1` to `.3`),
 `daemon-stderr.log` (crash output only), `daemon.sock`, `daemon.pid` (written
 once the daemon owns the socket), wake files in `wake/`, managed runs'
-configs in `runs/`, and received files in `files/<alias>/`. The identity key
+configs in `runs/`, received files in `files/<alias>/` (`files/local/` from
+chats on this machine), and in `localblobs/` the encrypted chunks of files
+between chats on this machine until they are received. The identity key
 is in the macOS Keychain, or in `store.db` on Linux.
 
 `config.toml` keys: `relay_url`, `device_name`, `peer_quota` (bytes, default

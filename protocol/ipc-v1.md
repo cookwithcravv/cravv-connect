@@ -118,7 +118,9 @@ session other machines can link to, bound to this connection.
 - `name`: 1 to 32 characters of `[a-z0-9-]`, not starting with `-`, unique
   among this machine's open and away sessions. `purpose`: one line, at most
   120 characters. `visibility`: `private` (the default), `all-peers`, or
-  `peers:<alias>[,<alias>...]`.
+  `peers:<alias>[,<alias>...]`. Any visibility but `private` also lets
+  the other chats on this machine see the session (`local`, section 6.2);
+  `local` itself is not a valid `peers:` entry.
 - The agent and project folder come from the registration, never from the
   call. `agent_session` is the agent's own chat ID (Claude Code's session
   ID, which its hooks receive), so `hook.counts` finds this session.
@@ -333,14 +335,27 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | `link.permit` | `{link, permission}` | `LinkView` |
 | `link.decide` | `{link, accept, permission?}` | `LinkView` |
 
+- **The machine name `local`** is this machine: the other chats on it
+  (same-machine links). No paired machine may use it as its alias
+  (`pair.finalize` and `peer.alias` refuse it with `bad_request`), and it
+  cannot be paused, resumed, unpaired or renamed. `machines` lists it
+  first, with `local: true` and this machine's `machine_id`; `peer.list`
+  and `status` do not list it.
 - **`sessions.list`** asks the machine and waits at most 10 seconds
   (`offline` otherwise). It returns only the open and away sessions that
   machine lets this one see, and the offers it makes to this one. The
-  peer's free text (a purpose) is only in `wrapped`.
+  peer's free text (a purpose) is only in `wrapped`. With `machine`
+  `local` it answers at once, with no relay: this daemon's open sessions
+  whose visibility is not `private` (any other visibility includes the
+  chats on this machine), without the session shared on this connection,
+  and no offers.
 - **`link.connect`** asks `target` for a link from the session shared on
   this connection. `target` is `<machine>/<session>` (an open session the
   machine shows this one) or `<machine>/new:<label>` (a managed session
-  from an offer). `permission` is what this side proposes to do there
+  from an offer). `local/<session>` asks another chat on this machine; the
+  link works like any other (the other chat decides, with the same levels
+  and approvals) and never uses the relay. A session cannot link to itself
+  and `local/new:<label>` is refused (both `bad_request`). `permission` is what this side proposes to do there
   (`messages`, `tasks-ask` or `tasks-auto`); `note` is at most 280
   characters. The link is `pending` until the other side answers; a
   session the target does not show this machine is `not_found`. On this
@@ -473,7 +488,8 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | `audit.read` | `{limit}` | `{events: [Event]}` |
 | `daemon.shutdown` | `{}` | `{}` |
 
-- **`machines`** is `peer.list` under its v2 name.
+- **`machines`** is `peer.list` under its v2 name, with this machine
+  (`local`, section 6.2) first.
 - **`peer.pause`** stops traffic both ways and closes every link with the
   peer (`paused`); **`peer.unpair`** does the same (`unpaired`), then
   deletes the peer and its keys. Neither needs the password: cutting off
@@ -640,9 +656,9 @@ claimed it yet, so a slow session and a stuck one look different.
 {"name": "trainer-ab12", "machine": "mac", "offer": "trainer", "folder": "/srv/train",
  "run_mode": "shell", "link": 4, "state": "idle", "started": true, "last_active": "..."}
 
-// PeerView
+// PeerView ("local": true only on the entry for this machine in machines)
 {"alias": "gpu-box", "machine_id": "52 chars", "online": true, "paused": false,
- "paused_by_peer": false, "paired_at": "...", "last_seen": "..."}
+ "paused_by_peer": false, "paired_at": "...", "last_seen": "...", "local": false}
 
 // ApprovalView
 {"task_id": "01J...", "peer": "gpu-box", "preview": "...", "sha256": "hex",
