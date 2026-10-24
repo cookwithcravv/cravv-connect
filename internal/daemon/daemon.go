@@ -73,6 +73,7 @@ type Daemon struct {
 	kill     *KillSwitch
 	guard    *auth.Guard
 	allow    *AllowPaths
+	lblobs   *LocalBlobs // files on same-machine links
 	sessions *SessionRegistry
 	shared   *SessionService
 	inbox    *InboxService
@@ -479,6 +480,9 @@ func (d *Daemon) maintain(ctx context.Context, g *services) error {
 	}
 	if _, err := d.store.PurgeFilesBefore(ctx, now.Add(-core.InboxRetention)); err != nil {
 		errs = append(errs, fmt.Errorf("purge file records: %w", err))
+	}
+	if _, err := d.lblobs.PurgeBefore(now.Add(-core.BlobTTL)); err != nil {
+		errs = append(errs, fmt.Errorf("purge local blobs: %w", err))
 	}
 	if _, err := d.store.PurgeDedupBefore(ctx, now.Add(-core.DedupWindow)); err != nil {
 		errs = append(errs, fmt.Errorf("purge dedup: %w", err))

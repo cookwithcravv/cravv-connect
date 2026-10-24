@@ -51,6 +51,7 @@ type OutboundChecker interface {
 // FileDeps are the FileService collaborators.
 type FileDeps struct {
 	Blobs      func() transport.BlobStore // signed with the current identity
+	LocalBlobs transport.BlobStore        // for the local peers (same-machine links); nil: refused
 	Peers      store.PeerStore
 	Links      LinkLookup
 	Sessions   SessionLookup // a managed session's files come from its folder only
@@ -171,6 +172,18 @@ func (s *FileService) uploadContext(ctx context.Context, fileID string) (context
 	}, nil
 }
 
+// blobsFor returns where files to or from peer travel: the relay's blobs,
+// or the local blob store for the two ends of a same-machine link.
+func (s *FileService) blobsFor(peer core.MachineID) transport.BlobStore {
+	if core.IsLocal(peer) {
+		if s.d.LocalBlobs == nil {
+			return offlineBlobs{}
+		}
+		return s.d.LocalBlobs
+	}
+	return s.d.Blobs()
+}
+
 // Wait blocks until every running download has finished.
 func (s *FileService) Wait() { s.wg.Wait() }
 
@@ -231,7 +244,7 @@ func (s *FileService) SendFile(ctx context.Context, l store.Link, projectDir, pa
 	}
 	if s.d.Killed() {
 		// Killed after the last chunk: the offer must not go out.
-		_ = s.d.Blobs().Delete(context.WithoutCancel(ctx), blobID)
+		_ = s.blobsFor(to).Delete(context.WithoutCancel(ctx), blobID)
 		s.markOutFailed(ctx, rec.Peer, rec.FileID, core.ErrKilled)
 		return core.FileRef{}, core.ErrKilled
 	}
@@ -278,7 +291,7 @@ func (s *FileService) open(ctx context.Context, l store.Link, projectDir, path s
 // and the error wraps core.ErrKilled.
 func (s *FileService) upload(ctx context.Context, peer store.Peer, rec store.FileRecord, key []byte, f *os.File) (blobID string, sum []byte, err error) {
 	r := io.LimitReader(f, rec.Size)
-	blobs := s.d.Blobs()
+	blobs := s.blobsFor(peer.MachineID)
 	if blobID, err = blobs.Create(ctx, peer.IK, rec.Size, rec.Chunks); err != nil {
 		if s.d.Killed() {
 			err = core.ErrKilled
@@ -634,7 +647,7 @@ func (s *FileService) fetch(ctx context.Context, rec store.FileRecord) error {
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
 		return err
 	}
-	blobs := s.d.Blobs()
+	blobs := s.blobsFor(rec.Peer)
 	for i := rec.NextChunk; i < rec.Chunks; i++ {
 		if s.d.Killed() {
 			return errKilled
@@ -721,7 +734,7 @@ func verifyFile(path string, size int64, want []byte) error {
 }
 
 func (s *FileService) finish(ctx context.Context, rec store.FileRecord) {
-	if err := s.d.Blobs().Delete(ctx, rec.BlobID); err != nil {
+	if err := s.blobsFor(rec.Peer).Delete(ctx, rec.BlobID); err != nil {
 		s.d.Log.Warn("blob delete failed", "file_id", rec.FileID, "err", err)
 	}
 	done, err := s.d.Files.UpdateFile(ctx, rec.Peer, rec.FileID, func(f *store.FileRecord) error {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -65,6 +66,17 @@ func NewDiscovery(sessions VisibleSessions, peers PeerResolver, sender DirectSen
 // List asks the machine (alias or machine ID) for the sessions it lets this
 // machine see. It returns the peer too, so callers act on the same record.
 func (d *Discovery) List(ctx context.Context, machine string) (store.Peer, core.SessionsListedBody, error) {
+	return d.ListFor(ctx, "", machine)
+}
+
+// ListFor is List for the shared session caller ("" for the human). The
+// machine "local" is this one: its open sessions that are not private,
+// without caller's own, listed at once without a network round trip, as
+// seen by the requesting end of a same-machine link (peer core.LocalB).
+func (d *Discovery) ListFor(ctx context.Context, caller, machine string) (store.Peer, core.SessionsListedBody, error) {
+	if strings.EqualFold(strings.TrimSpace(machine), core.LocalAlias) {
+		return d.listLocal(ctx, caller)
+	}
 	peer, _, err := d.peers.Resolve(ctx, machine)
 	if err != nil {
 		return store.Peer{}, core.SessionsListedBody{}, err
@@ -98,6 +110,25 @@ func (d *Discovery) List(ctx context.Context, machine string) (store.Peer, core.
 	case <-ctx.Done():
 		return peer, core.SessionsListedBody{}, ctx.Err()
 	}
+}
+
+// listLocal lists this daemon's sessions for another chat on it.
+func (d *Discovery) listLocal(ctx context.Context, caller string) (store.Peer, core.SessionsListedBody, error) {
+	peer := LocalPeer(core.LocalB)
+	visible, err := d.sessions.Visible(ctx, peer.MachineID)
+	if err != nil {
+		return peer, core.SessionsListedBody{}, err
+	}
+	out := core.SessionsListedBody{Sessions: []core.ListedSession{}, Offers: []core.ListedOffer{}}
+	for _, s := range visible {
+		if s.State != core.SessionOpen || s.ID == caller {
+			continue
+		}
+		out.Sessions = append(out.Sessions, core.ListedSession{
+			SessionID: s.ID, Name: s.Name, Purpose: s.Purpose, Kind: s.Kind, Agent: s.Agent, State: s.State,
+		})
+	}
+	return peer, out, nil
 }
 
 // HandleList answers sessions.list with the visible open and away sessions.

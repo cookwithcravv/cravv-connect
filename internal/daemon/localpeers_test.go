@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
@@ -114,6 +115,46 @@ func TestPairingReservesTheLocalAlias(t *testing.T) {
 	if _, err := b.svc.Finalize(ctx, prop.PendingID, "a", true); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Presence never pings or times out a same-machine link: both ends are this
+// daemon, and a session that goes away or closes tells the other end itself.
+func TestPresenceSkipsLocalLinks(t *testing.T) {
+	ctx := context.Background()
+	st := d2Store(t)
+	clock := core.NewFakeClock(testEpoch)
+	sender := &recordingSender{}
+	closer := &recordingCloser{}
+	p := NewPresenceService(st, LocalPeers{PeerStore: st}, closer, sender, clock, nil)
+	p.SetOnline(func() bool { return true })
+	for _, peer := range []core.MachineID{core.LocalA, core.LocalB} {
+		if _, err := st.InsertLink(ctx, store.Link{Peer: peer, ID: "L1", Direction: store.LinkInbound, Session: string(peer),
+			PermissionIn: core.PermMessages, State: store.LinkActive, CreatedAt: testEpoch, UpdatedAt: testEpoch}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for elapsed := time.Duration(0); elapsed < core.PresenceTimeout+core.AwayGrace+time.Hour; elapsed += core.PresenceInterval {
+		if err := p.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(core.PresenceInterval)
+	}
+	if len(sender.direct) != 0 || len(closer.closed) != 0 {
+		t.Fatalf("pinged %d, closed %d", len(sender.direct), len(closer.closed))
+	}
+	ls, _ := st.ListLinks(ctx, store.LinkFilter{})
+	for _, l := range ls {
+		if l.State != store.LinkActive || !l.PresenceAway.IsZero() {
+			t.Fatalf("local link changed: %+v", l)
+		}
+	}
+}
+
+type recordingCloser struct{ closed []store.Link }
+
+func (c *recordingCloser) ClosePresence(_ context.Context, l store.Link) error {
+	c.closed = append(c.closed, l)
+	return nil
 }
 
 // Visibility names paired machines: "local" is not one (every session that

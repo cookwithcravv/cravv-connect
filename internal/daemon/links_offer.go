@@ -25,7 +25,7 @@ const offerTarget = "new:"
 // called label. The link is pending until the peer answers; the peer
 // creates the session and accepts at once when its rules allow.
 func (s *LinkService) connectOffer(ctx context.Context, sess store.SharedSession, machine, label string, proposed core.Permission, note string) (store.Link, error) {
-	peer, listed, err := s.d.Directory.List(ctx, machine)
+	peer, listed, err := s.d.Directory.ListFor(ctx, sess.ID, machine)
 	if err != nil {
 		return store.Link{}, err
 	}

@@ -38,6 +38,16 @@ func (p Paths) PIDFile() string { return filepath.Join(p.Home, "daemon.pid") }
 // which the daemon rotates itself.
 func (p Paths) StderrLog() string { return filepath.Join(p.Home, "daemon-stderr.log") }
 
+// LocalBlobs holds the encrypted chunks of files sent between two chats on
+// this machine (same-machine links), in place of the relay's blobs. It sits
+// next to the store when Home is not set.
+func (p Paths) LocalBlobs() string {
+	if p.Home == "" {
+		return filepath.Join(filepath.Dir(p.DB), "localblobs")
+	}
+	return filepath.Join(p.Home, "localblobs")
+}
+
 // EnvHome overrides the state directory (used by tests and multi-daemon setups).
 const EnvHome = "CRAVV_HOME"
 
