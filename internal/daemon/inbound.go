@@ -183,6 +183,10 @@ func (in *Inbound) process(ctx context.Context, d transport.Delivery) error {
 // kinds, deduplication, the registry and its link gate, and receipts. It
 // returns an error only when the envelope must be delivered again later
 // (a retryable handler failure, the kill switch); a bad envelope is dropped.
+//
+// Deliver runs on the outbox send loop (and SendDirect goroutines), at the
+// same time as Run on the relay connection: handlers must be goroutine-safe
+// (see HandlerRegistry).
 func (in *Inbound) Deliver(ctx context.Context, from core.MachineID, env core.Envelope) error {
 	if !core.IsLocal(from) {
 		return fmt.Errorf("inbound: %s is not a local peer", from.Short())

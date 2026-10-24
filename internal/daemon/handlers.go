@@ -26,6 +26,12 @@ func (f HandlerFunc) Handle(ctx context.Context, peer store.Peer, env core.Envel
 }
 
 // HandlerRegistry maps message kinds to handlers. New kinds register here; Inbound never changes.
+//
+// Handlers run concurrently and must be safe for that: the relay inbound
+// loop, the outbox send loop delivering same-machine envelopes
+// (Inbound.Deliver), SendDirect goroutines for local peers, and the kill
+// switch's outbox flush can each be inside a handler at the same time,
+// alongside IPC calls into the same services.
 type HandlerRegistry struct {
 	mu sync.RWMutex
 	m  map[core.Kind]Handler
