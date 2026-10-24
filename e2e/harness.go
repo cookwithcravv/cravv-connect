@@ -254,7 +254,7 @@ func (d *Desktop) Code() string {
 	return code
 }
 
-// NewNode builds a daemon configured for relay r, stores the admin token the
+// NewNode builds a daemon configured for relay r (nil: none), stores the admin token the
 // way `cravv-connect init --relay-token` does, and serves the real IPC API on
 // a unix socket. Everything stops when the test ends.
 func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
@@ -283,7 +283,10 @@ func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 		Audit: filepath.Join(dir, "audit.log"), Socket: filepath.Join(dir, "d.sock"),
 		Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 	}
-	cfg := config.Config{RelayURL: r.URL(), DeviceName: name}
+	cfg := config.Config{DeviceName: name}
+	if r != nil { // nil: no relay configured (same-machine links need none)
+		cfg.RelayURL = r.URL()
+	}
 	if err := config.Save(paths, cfg); err != nil {
 		t.Fatal(err)
 	}
