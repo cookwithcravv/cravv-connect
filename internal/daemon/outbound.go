@@ -60,6 +60,8 @@ type Outbound struct {
 
 	pass    chan struct{} // holds a token while a SendDue pass runs (the loop and the kill flush)
 	pauses  PauseRecorder // nil: markPausedByPeer only holds the outbox and marks the peer
+	local   LocalDeliverer
+	direct  sync.WaitGroup // running local SendDirect deliveries
 	mu      sync.Mutex
 	recent  []string
 	waiting map[core.MachineID]*noMailbox // items the relay had no mailbox for, by peer
@@ -106,6 +108,34 @@ func (o *Outbound) SetPauseRecorder(r PauseRecorder) {
 	defer o.mu.Unlock()
 	o.pauses = r
 }
+
+// LocalDeliverer is the receiving end of a same-machine link: it handles
+// an envelope sent to a local peer as coming from the mirror peer, and
+// returns an error when it must be delivered again later. Implemented by
+// *Inbound.
+type LocalDeliverer interface {
+	Deliver(ctx context.Context, from core.MachineID, env core.Envelope) error
+}
+
+// localPeers are the peers whose envelopes never leave this daemon.
+var localPeers = []core.MachineID{core.LocalA, core.LocalB}
+
+// SetLocal sets the receiving end for envelopes to the local peers. Until
+// it is set, they wait in the outbox.
+func (o *Outbound) SetLocal(l LocalDeliverer) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.local = l
+}
+
+func (o *Outbound) localDeliverer() LocalDeliverer {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.local
+}
+
+// Wait blocks until every local SendDirect delivery has finished.
+func (o *Outbound) Wait() { o.direct.Wait() }
 
 // ErrNoLinkID is returned by SendEnvelope for a link-scoped kind (chat,
 // task.*, file.offer) without a link ID: v2 peers drop such envelopes.
@@ -166,6 +196,9 @@ func (o *Outbound) SendDirect(ctx context.Context, peer store.Peer, kind core.Ki
 	if o.stopped() {
 		return core.ErrKilled
 	}
+	if core.IsLocal(peer.MachineID) {
+		return o.sendDirectLocal(ctx, peer.MachineID, kind, body)
+	}
 	mb, ok := o.mailboxes.Mailbox()
 	if !ok {
 		return ErrOffline
@@ -188,6 +221,28 @@ func (o *Outbound) SendDirect(ctx context.Context, peer store.Peer, kind core.Ki
 	if st != transport.SendQueued {
 		return fmt.Errorf("relay refused %s: %s", kind, st)
 	}
+	return nil
+}
+
+// sendDirectLocal hands one envelope to the receiving end of a same-machine
+// link on its own goroutine: never inside the caller's store transaction or
+// handler. Like a relay send it is best effort; no relay is involved.
+func (o *Outbound) sendDirectLocal(ctx context.Context, to core.MachineID, kind core.Kind, body any) error {
+	l := o.localDeliverer()
+	if l == nil {
+		return errors.New("same-machine delivery is not available")
+	}
+	env, err := core.NewEnvelope(o.clock, o.identity.MachineID(), to, kind, body)
+	if err != nil {
+		return err
+	}
+	o.direct.Add(1)
+	go func() {
+		defer o.direct.Done()
+		if err := l.Deliver(context.WithoutCancel(ctx), core.Mirror(to), env); err != nil {
+			o.logger.Info("local direct delivery failed", "kind", kind, "err", err)
+		}
+	}()
 	return nil
 }
 
@@ -231,15 +286,20 @@ func (o *Outbound) SendDue(ctx context.Context) error {
 		return ctx.Err()
 	}
 	defer func() { <-o.pass }()
-	mb, ok := o.mailboxes.Mailbox()
-	if !ok {
-		return nil
-	}
 	now := o.clock.Now()
 	if _, err := o.outbox.RequeueStale(ctx, now); err != nil {
 		return err
 	}
-	items, err := o.outbox.Due(ctx, now, outboundBatch)
+	// Envelopes to the local peers never need the relay: while offline the
+	// pass delivers only those.
+	mb, online := o.mailboxes.Mailbox()
+	var items []store.OutboxItem
+	var err error
+	if online {
+		items, err = o.outbox.Due(ctx, now, outboundBatch)
+	} else {
+		items, err = o.outbox.DueTo(ctx, now, localPeers, outboundBatch)
+	}
 	if err != nil {
 		return err
 	}
@@ -247,11 +307,40 @@ func (o *Outbound) SendDue(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err := o.attempt(ctx, mb, it); err != nil {
+		if core.IsLocal(it.To) {
+			err = o.attemptLocal(ctx, it)
+		} else {
+			err = o.attempt(ctx, mb, it)
+		}
+		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// attemptLocal hands one item for a local peer to the receiving end (as
+// coming from the mirror peer) instead of the relay. A handled item is
+// deleted; one that must be delivered again backs off like a relay failure.
+func (o *Outbound) attemptLocal(ctx context.Context, it store.OutboxItem) error {
+	var env core.Envelope
+	if err := json.Unmarshal(it.Envelope, &env); err != nil {
+		o.recordError(fmt.Sprintf("dropped message %s: corrupt outbox entry", it.ID))
+		return o.outbox.Delete(ctx, it.ID)
+	}
+	l := o.localDeliverer()
+	if l == nil {
+		return nil // not wired yet: it stays pending
+	}
+	claimed, err := o.outbox.SetStatusIf(ctx, it.ID, store.OutboxPending, store.OutboxSending, it.Attempts, o.clock.Now().Add(sendingTimeout))
+	if err != nil || !claimed {
+		return err
+	}
+	if err := l.Deliver(ctx, core.Mirror(it.To), env); err != nil {
+		o.logger.Info("local delivery failed, will retry", "id", it.ID, "kind", env.Kind, "err", err)
+		return o.backoffSending(ctx, it)
+	}
+	return o.deleteSending(ctx, it.ID)
 }
 
 // attempt tries one item. It returns only store errors; delivery problems update the item.

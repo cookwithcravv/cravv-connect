@@ -173,6 +173,38 @@ func (in *Inbound) process(ctx context.Context, d transport.Delivery) error {
 		return nil
 	}
 	in.reannouncePrekey(ctx, peer, frame.Header.PKID)
+	return in.handle(ctx, peer, env, d)
+}
+
+// Deliver handles an envelope sent to a local peer (a same-machine link):
+// the outbox hands it over instead of sealing it to the relay, with from the
+// mirror of the peer it was addressed to. Everything after decryption
+// applies as for a relay delivery: ID and timestamp checks, ephemeral
+// kinds, deduplication, the registry and its link gate, and receipts. It
+// returns an error only when the envelope must be delivered again later
+// (a retryable handler failure, the kill switch); a bad envelope is dropped.
+func (in *Inbound) Deliver(ctx context.Context, from core.MachineID, env core.Envelope) error {
+	if !core.IsLocal(from) {
+		return fmt.Errorf("inbound: %s is not a local peer", from.Short())
+	}
+	if in.killed() {
+		return core.ErrKilled
+	}
+	peer, err := in.peers.GetPeer(ctx, from)
+	if err != nil {
+		return err
+	}
+	if err := in.handle(ctx, peer, env, transport.Delivery{ID: env.ID}); err != nil {
+		return err
+	}
+	// No relay connection may be up to flush receipts: send this one now.
+	in.flushReceiptsTo(ctx, from)
+	return nil
+}
+
+// handle is process after the frame opened: ID and timestamp checks,
+// ephemeral kinds, deduplication, the handler, the dedup mark and the receipt.
+func (in *Inbound) handle(ctx context.Context, peer store.Peer, env core.Envelope, d transport.Delivery) error {
 	if !core.ValidID(env.ID) {
 		in.drop(&in.corrupt, "message id is not a core ID", d, nil)
 		return nil
@@ -324,6 +356,20 @@ func (in *Inbound) queueReceipt(peer core.MachineID, id string) {
 		}
 	}
 	in.receipt[peer] = append(in.receipt[peer], id)
+}
+
+// flushReceiptsTo sends the receipts waiting for one peer.
+func (in *Inbound) flushReceiptsTo(ctx context.Context, peer core.MachineID) {
+	in.mu.Lock()
+	ids := in.receipt[peer]
+	delete(in.receipt, peer)
+	in.mu.Unlock()
+	if len(ids) == 0 {
+		return
+	}
+	if _, err := in.sender.SendEnvelope(ctx, peer, core.KindControlDelivered, "", core.DeliveredBody{IDs: ids}); err != nil {
+		in.logger.Warn("delivered receipt failed", "peer", peer.Short(), "err", err)
+	}
 }
 
 func (in *Inbound) flushReceipts(ctx context.Context) {

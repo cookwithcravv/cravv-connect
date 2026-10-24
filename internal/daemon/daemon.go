@@ -274,6 +274,7 @@ func (d *Daemon) runServices(ctx context.Context, g *services) error {
 	}()
 	d.connectLoop(ctx, g)
 	wg.Wait()
+	g.outbound.Wait()
 	g.files.Wait()
 	return ctx.Err()
 }

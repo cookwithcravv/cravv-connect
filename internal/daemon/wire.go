@@ -346,6 +346,9 @@ func (d *Daemon) build(id *keys.Identity) *services {
 	g.links.AddLowerObserver(g.tasks)
 	d.buildManaged(g)
 	g.inbound = NewInbound(id, db, db, g.prekeys, g.registry, g.outbound, clock, d.kill.Killed, d.log)
+	// Envelopes to the local peers (same-machine links) never leave the
+	// daemon: the outbox hands them to Inbound instead of the relay.
+	g.outbound.SetLocal(g.inbound)
 	g.limiter = NewInboundLimiter(d.inbox, DefaultInboundLimits(), clock, lg)
 	g.pairing = NewPairingService(id, d.rooms(), d, pake.SPAKE2{}, db, g.prekeys, g.outbound, d,
 		PairingConfig{DeviceName: d.opts.Config.DeviceName, RelayURL: d.opts.Config.RelayURL}, clock, lg)
