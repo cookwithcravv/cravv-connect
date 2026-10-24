@@ -29,6 +29,10 @@ func ParseVisibility(ctx context.Context, s string, peers PeerResolver) (core.Vi
 		if name == "" {
 			continue
 		}
+		if isLocalName(name) {
+			// The chats on this machine see every session that is not private.
+			return core.Visibility{}, fmt.Errorf("%w (local sees every session that is not private)", ErrBadVisibility)
+		}
 		p, _, err := peers.Resolve(ctx, name)
 		if err != nil {
 			return core.Visibility{}, fmt.Errorf("visibility: %w", err)

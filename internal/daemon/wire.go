@@ -229,6 +229,9 @@ func normalize(o *Options) error {
 
 func assemble(opts Options, db store.Store) (*Daemon, error) {
 	ctx := context.Background()
+	// The two local peers (same-machine links) are found by every peer
+	// lookup but never stored or listed.
+	db = WithLocalPeers(db)
 	lg := audit.NewFileLogger(opts.Paths.Audit, opts.Clock)
 	ids := opts.IdentityStore(db)
 	identity, err := LoadOrCreateIdentity(ctx, ids)

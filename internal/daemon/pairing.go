@@ -298,6 +298,9 @@ func (s *PairingService) Finalize(ctx context.Context, pendingID, alias string, 
 	if clean == "" {
 		clean = p.proposal.SuggestedName
 	}
+	if err := reservedAlias(clean); err != nil {
+		return "", err
+	}
 	if s.registrar != nil && !s.registrar.Registered() {
 		if p.peer.Invite == "" {
 			return "", errors.New("this machine has no relay mailbox and the peer sent no invite")
@@ -493,7 +496,7 @@ func (s *PairingService) complete(p *pendingPair, peer pairPayload, err error) {
 		s.mu.Unlock()
 		id := keys.MachineIDOf(peer.IK)
 		name := SanitizeAlias(peer.Name)
-		if name == "" {
+		if name == "" || name == core.LocalAlias {
 			name = "peer-" + strings.ToLower(id.Short()[:6])
 		}
 		p.proposal.MachineID = id
