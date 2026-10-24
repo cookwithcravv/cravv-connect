@@ -340,7 +340,9 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
   (`pair.finalize` and `peer.alias` refuse it with `bad_request`), and it
   cannot be paused, resumed, unpaired or renamed. `machines` lists it
   first, with `local: true` and this machine's `machine_id`; `peer.list`
-  and `status` do not list it.
+  and `status` do not list it. The internal IDs `local.a` and `local.b`
+  (peer-v1 section 5.8), typed as a machine, mean `local` here; offers
+  treat all three as an unknown machine.
 - **`sessions.list`** asks the machine and waits at most 10 seconds
   (`offline` otherwise). It returns only the open and away sessions that
   machine lets this one see, and the offers it makes to this one. The

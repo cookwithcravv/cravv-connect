@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
@@ -74,7 +73,7 @@ func (d *Discovery) List(ctx context.Context, machine string) (store.Peer, core.
 // without caller's own, listed at once without a network round trip, as
 // seen by the requesting end of a same-machine link (peer core.LocalB).
 func (d *Discovery) ListFor(ctx context.Context, caller, machine string) (store.Peer, core.SessionsListedBody, error) {
-	if strings.EqualFold(strings.TrimSpace(machine), core.LocalAlias) {
+	if isLocalName(machine) {
 		return d.listLocal(ctx, caller)
 	}
 	peer, _, err := d.peers.Resolve(ctx, machine)

@@ -157,6 +157,30 @@ func (c *recordingCloser) ClosePresence(_ context.Context, l store.Link) error {
 	return nil
 }
 
+// Offers are for paired machines: "local" and the local peer IDs look
+// like an unknown machine, whatever the case.
+func TestOffersRefuseTheLocalMachine(t *testing.T) {
+	ctx := context.Background()
+	st := d2Store(t)
+	d2Peer(t, st, "mac")
+	rules, proj := offerTree(t)
+	svc := NewOfferService(st, offerPeers{LocalPeers{PeerStore: st}}, rules, core.NewFakeClock(d2Epoch), nil)
+	for _, name := range []string{"local", "LOCAL", string(core.LocalA), "Local.B"} {
+		if _, err := svc.Set(ctx, OfferInput{Peer: name, Label: "x", Folder: proj, Permission: core.PermMessages, Force: true}, AuthPassword); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("Set(%s): %v", name, err)
+		}
+		if _, err := svc.Remove(ctx, name, "x", AuthPassword); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("Remove(%s): %v", name, err)
+		}
+		if _, err := svc.List(ctx, name); !errors.Is(err, core.ErrNotFound) {
+			t.Errorf("List(%s): %v", name, err)
+		}
+	}
+	if all, _ := st.ListOffers(ctx, ""); len(all) != 0 {
+		t.Fatalf("offers stored: %+v", all)
+	}
+}
+
 // Visibility names paired machines: "local" is not one (every session that
 // is not private is visible to the chats on this machine).
 func TestParseVisibilityRefusesLocal(t *testing.T) {

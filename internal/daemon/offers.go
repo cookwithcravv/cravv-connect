@@ -225,7 +225,7 @@ func (s *OfferService) Set(ctx context.Context, in OfferInput, auth Authority) (
 	if auth < AuthPassword {
 		return store.Offer{}, fmt.Errorf("editing offer rules: %w", core.ErrAuthRequired)
 	}
-	peer, _, err := s.peers.Resolve(ctx, in.Peer)
+	peer, err := s.resolvePaired(ctx, in.Peer)
 	if err != nil {
 		return store.Offer{}, err
 	}
@@ -258,6 +258,17 @@ func (s *OfferService) Set(ctx context.Context, in OfferInput, auth Authority) (
 	return o, nil
 }
 
+// resolvePaired resolves a paired machine for an offer. Offers are never
+// made to this machine: "local" and the local peer IDs look unknown.
+func (s *OfferService) resolvePaired(ctx context.Context, name string) (store.Peer, error) {
+	machine, _, _ := strings.Cut(name, "/")
+	if isLocalName(machine) {
+		return store.Peer{}, fmt.Errorf("peer %q: %w", strings.TrimSpace(machine), core.ErrNotFound)
+	}
+	p, _, err := s.peers.Resolve(ctx, name)
+	return p, err
+}
+
 // find returns the peer's offer with label.
 func (s *OfferService) find(ctx context.Context, peer core.MachineID, label string) (store.Offer, error) {
 	list, err := s.store.ListOffers(ctx, peer)
@@ -278,7 +289,7 @@ func (s *OfferService) Remove(ctx context.Context, peerName, label string, auth 
 	if auth < AuthPassword {
 		return store.Offer{}, fmt.Errorf("editing offer rules: %w", core.ErrAuthRequired)
 	}
-	peer, _, err := s.peers.Resolve(ctx, peerName)
+	peer, err := s.resolvePaired(ctx, peerName)
 	if err != nil {
 		return store.Offer{}, err
 	}
@@ -311,7 +322,7 @@ func (s *OfferService) List(ctx context.Context, peer string) ([]store.Offer, er
 	if strings.TrimSpace(peer) == "" {
 		return s.store.ListOffers(ctx, "")
 	}
-	p, _, err := s.peers.Resolve(ctx, peer)
+	p, err := s.resolvePaired(ctx, peer)
 	if err != nil {
 		return nil, err
 	}

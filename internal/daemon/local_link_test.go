@@ -112,12 +112,24 @@ func TestLocalDiscoveryAndConnectRules(t *testing.T) {
 	if _, listed, _ := d.Discovery().ListFor(ctx, "", "LOCAL"); len(listed.Sessions) != 2 {
 		t.Fatalf("the human sees %+v", listed.Sessions)
 	}
-
-	if _, err := d.Links().Connect(ctx, lead.ID, "local/lead", core.PermMessages, ""); !errors.Is(err, ErrSelfLink) {
-		t.Fatalf("connect to itself: %v", err)
+	// The local peer IDs typed as machine names mean "local", filters included.
+	for _, name := range []string{string(core.LocalA), "Local.B"} {
+		p, l, err := d.Discovery().ListFor(ctx, lead.ID, name)
+		if err != nil || p.MachineID != core.LocalB || len(l.Sessions) != 1 || l.Sessions[0].Name != "trainer" {
+			t.Fatalf("%s lists %+v for lead (peer %+v), %v", name, l.Sessions, p, err)
+		}
 	}
-	if _, err := d.Links().Connect(ctx, lead.ID, "local/new:x", core.PermMessages, ""); !errors.Is(err, ErrLocalManaged) {
-		t.Fatalf("connect to a local offer: %v", err)
+
+	for _, m := range []string{"local", string(core.LocalA), "LOCAL.B"} {
+		if _, err := d.Links().Connect(ctx, lead.ID, m+"/lead", core.PermMessages, ""); !errors.Is(err, ErrSelfLink) {
+			t.Fatalf("connect to itself via %s: %v", m, err)
+		}
+		if _, err := d.Links().Connect(ctx, lead.ID, m+"/new:x", core.PermMessages, ""); !errors.Is(err, ErrLocalManaged) {
+			t.Fatalf("connect to a local offer via %s: %v", m, err)
+		}
+	}
+	if p, _, _ := d.store.CountOutbox(ctx); p != 0 {
+		t.Fatalf("refused connects queued %d messages", p)
 	}
 	for _, target := range []string{"local/secret", "local/napping", "local/nobody"} {
 		if _, err := d.Links().Connect(ctx, lead.ID, target, core.PermMessages, ""); !errors.Is(err, core.ErrNotFound) {
@@ -210,6 +222,26 @@ func TestLocalLinkLifecycleAndChat(t *testing.T) {
 			t.Fatalf("chat on a closed link delivered: %+v", e)
 		}
 	}
+}
+
+// A local peer ID typed as the machine connects exactly like "local": the
+// requester's side is keyed by local.b, the accepting side by local.a.
+func TestLocalPeerIDTargetIsLocal(t *testing.T) {
+	ctx := context.Background()
+	d := localDaemon(t)
+	lead, _ := localShare(t, d, "lead", core.VisibilityPrivate)
+	trainer, _ := localShare(t, d, "trainer", core.VisibilityAllPeers)
+	out, err := d.Links().Connect(ctx, lead.ID, string(core.LocalA)+"/trainer", core.PermMessages, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Peer != core.LocalB {
+		t.Fatalf("requester's side keyed by %s", out.Peer)
+	}
+	d2Eventually(t, "request at trainer", func() bool {
+		ls, _ := d.Links().List(ctx, trainer.ID)
+		return len(ls) == 1 && ls[0].Peer == core.LocalA
+	})
 }
 
 // Both ends of a same-machine link share its ID: the link.request the

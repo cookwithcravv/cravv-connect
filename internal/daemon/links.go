@@ -146,7 +146,7 @@ func (s *LinkService) Connect(ctx context.Context, sessionID, target string, pro
 	if !ok || machine == "" || name == "" {
 		return store.Link{}, ErrBadTarget
 	}
-	local := strings.EqualFold(machine, core.LocalAlias)
+	local := isLocalName(machine)
 	if label, ok := strings.CutPrefix(name, offerTarget); ok {
 		if local {
 			return store.Link{}, ErrLocalManaged
