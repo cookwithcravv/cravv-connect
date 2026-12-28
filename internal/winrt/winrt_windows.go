@@ -229,8 +229,9 @@ func activate(class string) (*Object, error) {
 // Once ctx is done the operation is cancelled and the result is always ctx's
 // error, even if an answer arrives at the same moment. It is also cancelled
 // when its state cannot be read, so that no prompt stays open. Without
-// IAsyncInfo there is nothing to cancel it with; closing the window that owns
-// the prompt is then what takes it down.
+// IAsyncInfo there is nothing to cancel it with; the caller then closes the
+// window that owns the prompt, which may or may not take the prompt down (not
+// tested on a real PC).
 func (o *Object) AwaitInt32(ctx context.Context, idle func()) (int32, error) {
 	info, err := o.Query(&iidAsyncInfo)
 	if err != nil {
