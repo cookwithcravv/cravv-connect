@@ -1,6 +1,8 @@
 package present
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -43,5 +45,20 @@ func TestUserFacingCopyHasNoEmDashes(t *testing.T) {
 		if strings.ContainsRune(s, '\u2014') {
 			t.Errorf("em dash in user-facing text: %q", s)
 		}
+	}
+}
+
+// Only Windows agents also have a PowerShell tool; the other systems keep
+// exactly the text they had.
+func TestInstructionsPerOS(t *testing.T) {
+	const want = "f88ad7ec1b506ab013661360a0f1b23925b55b672817d866cc92fe551ddb8a7d"
+	for _, goos := range []string{"darwin", "linux"} {
+		if got := fmt.Sprintf("%x", sha256.Sum256([]byte(ForOS(Instructions, goos)))); got != want {
+			t.Errorf("%s: instructions changed: %s", goos, got)
+		}
+	}
+	win := ForOS(Instructions, "windows")
+	if !strings.Contains(win, "(in Claude Code, the Bash or PowerShell tool with run_in_background)") || strings.Contains(win, "the Bash tool") {
+		t.Errorf("windows instructions:\n%s", win)
 	}
 }

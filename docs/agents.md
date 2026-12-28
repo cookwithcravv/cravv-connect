@@ -80,7 +80,7 @@ Claude Code when the MCP server (in `~/.claude.json`), both hooks, the
 without asking when an older version is (for example one from v1). For
 Codex it looks for the `[mcp_servers.cravv-connect]` table.
 
-Manual equivalent:
+Manual equivalent on macOS and Linux:
 
 ```sh
 claude mcp add --scope user cravv-connect -- /usr/local/bin/cravv-connect mcp
@@ -112,6 +112,50 @@ and in `~/.claude/settings.json`:
 }
 ```
 
+### Windows
+
+`cravv-connect install claude` does the same on Windows, with these
+differences:
+
+- The hooks name the program and its argument separately, so Claude Code
+  starts it without a shell, with or without Git Bash:
+
+  ```json
+  { "type": "command", "command": "C:\\path\\to\\cravv-connect.exe", "args": ["hook"], "timeout": 5 }
+  ```
+
+- Claude Code runs commands in Git Bash or PowerShell, so the listener is
+  allowed in both: `Bash(cravv-connect listen:*)` and
+  `PowerShell(cravv-connect listen *)`, and the same two with the full path,
+  written with forward slashes.
+- The listener command reads the same in both shells, for example
+  `cravv-connect listen --wake-file "C:/Users/Jo O'Brien/.cravv-connect/wake/wake-<32 hex>"`.
+  Some paths have no such form: a path with `$`, a backtick or a double
+  quote, a network path, or a full path to `cravv-connect.exe` that needs
+  quotes while `cravv-connect` is not on the `PATH`. Then `session_share`
+  returns no listener command and the chat uses `wait_for_message`.
+- After a first install, reopen VS Code or the terminal so that it sees the
+  new `PATH`.
+
+If you only have the VS Code extension, there is no `claude` command to
+register the MCP server with. Setup installs everything else, prints the
+entry below with your path in it, and carries on. Add it to
+`%USERPROFILE%\.claude.json`; if the file already has `mcpServers`, add only
+the `cravv-connect` part to it. `cravv-connect uninstall claude` cannot
+remove an entry without the `claude` command, so delete it by hand then.
+
+```json
+{
+  "mcpServers": {
+    "cravv-connect": {
+      "type": "stdio",
+      "command": "C:\\path\\to\\cravv-connect.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
 ### Share a chat: `/cravv`
 
 Type `/cravv` in a chat (or ask "share this chat with cravv-connect"). The
@@ -120,8 +164,8 @@ may see it, then:
 
 1. calls `session_share`, which returns a listener command such as
    `cravv-connect listen --wake-file /Users/you/.cravv-connect/wake/wake-<32 hex>`;
-2. runs it as a background command (the Bash tool with
-   `run_in_background`). The command names a private file that holds the
+2. runs it as a background command (the Bash tool, or on Windows the Bash or
+   PowerShell tool, with `run_in_background`). The command names a private file that holds the
    wake token; the token itself never appears in the command, the chat
    transcript or `ps`.
 
@@ -208,6 +252,9 @@ rest of the file alone:
 command = "/usr/local/bin/cravv-connect"
 args = ["mcp"]
 ```
+
+On Windows the file is `%USERPROFILE%\.codex\config.toml`, and the
+backslashes in the path are doubled (`"C:\\path\\to\\cravv-connect.exe"`).
 
 Codex has no hooks and no `/cravv` skill. Ask it to share the chat
 (`session_share`), then to listen with `wait_for_message`, calling it again

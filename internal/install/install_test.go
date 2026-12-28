@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -80,7 +81,7 @@ func TestClaudeInstallMergesAndIsIdempotent(t *testing.T) {
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte(existingSettings), 0o644)
 	r := &fakeRunner{}
-	c := &Claude{Home: home, Run: r, LookPath: found}
+	c := &Claude{Home: home, Run: r, LookPath: found, GOOS: "darwin"}
 
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
@@ -124,7 +125,7 @@ func TestClaudeInstallMergesAndIsIdempotent(t *testing.T) {
 	if _, has := ups[0].(map[string]any)["matcher"]; has {
 		t.Fatal("matcher must be omitted for UserPromptSubmit")
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o644 {
+	if fi, _ := os.Stat(path); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o644 {
 		t.Fatalf("mode changed to %v", fi.Mode().Perm())
 	}
 }
@@ -135,7 +136,7 @@ func TestClaudeUninstallKeepsOtherHooks(t *testing.T) {
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte(existingSettings), 0o600)
 	r := &fakeRunner{}
-	c := &Claude{Home: home, Run: r, LookPath: found}
+	c := &Claude{Home: home, Run: r, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, "/Applications/My Tools/cravv-connect"); err != nil {
 		t.Fatal(err)
 	}
@@ -163,12 +164,12 @@ func TestClaudeUninstallKeepsOtherHooks(t *testing.T) {
 
 func TestClaudeFreshInstallAndUninstallLeavesNoHooksKey(t *testing.T) {
 	home := t.TempDir()
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, ".claude", "settings.json")
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(path); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("new file mode %v", fi.Mode().Perm())
 	}
 	if err := c.Uninstall(bg); err != nil {
@@ -184,14 +185,14 @@ func TestClaudeRefusesInvalidJSONAndMissingCLI(t *testing.T) {
 	path := filepath.Join(home, ".claude", "settings.json")
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte("{not json"), 0o600)
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
 		t.Fatalf("err %v", err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != "{not json" {
 		t.Fatal("invalid file was modified")
 	}
-	c = &Claude{Home: home, Run: &fakeRunner{}, LookPath: missing}
+	c = &Claude{Home: home, Run: &fakeRunner{}, LookPath: missing, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err == nil || !strings.Contains(err.Error(), "claude CLI not found") {
 		t.Fatalf("err %v", err)
 	}
@@ -207,7 +208,7 @@ func TestIsOurHook(t *testing.T) {
 		"say hook":                                false,
 		"/usr/local/bin/cravv-connect hook --foo": false,
 	} {
-		if got := isOurHook(cmd); got != want {
+		if got := (&Claude{GOOS: "darwin"}).isOurHook(cmd, nil); got != want {
 			t.Errorf("isOurHook(%q) = %v", cmd, got)
 		}
 	}
@@ -313,7 +314,16 @@ func TestRegistryAndDetect(t *testing.T) {
 	}
 }
 
+// notOnWindows skips tests of services that exist only on macOS or Linux.
+func notOnWindows(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("launchd and systemd are not on Windows")
+	}
+}
+
 func TestLaunchd(t *testing.T) {
+	notOnWindows(t)
 	home := t.TempDir()
 	r := &fakeRunner{fail: map[string]bool{"launchctl print": true}} // not loaded
 	l := &Launchd{Cfg: ServiceConfig{Home: home, CravvHome: home + "/.cravv-connect", LogPath: home + "/.cravv-connect/daemon.log"}, Run: r, UID: 501,
@@ -376,6 +386,7 @@ func TestLaunchd(t *testing.T) {
 }
 
 func TestSystemd(t *testing.T) {
+	notOnWindows(t)
 	home := t.TempDir()
 	r := &fakeRunner{}
 	s := &Systemd{Cfg: ServiceConfig{Home: home, CravvHome: "/home/u/.cravv-connect", LogPath: "/home/u/.cravv-connect/daemon.log"}, Run: r}
@@ -414,6 +425,7 @@ func TestSystemd(t *testing.T) {
 }
 
 func TestLaunchdLogsToRotatingFile(t *testing.T) {
+	notOnWindows(t)
 	home := t.TempDir()
 	l := &Launchd{Cfg: ServiceConfig{Home: home, CravvHome: home + "/.c", LogPath: home + "/.c/daemon.log", StderrPath: home + "/.c/daemon-stderr.log"}}
 	plist := l.Plist("/usr/local/bin/cravv-connect")
@@ -431,6 +443,7 @@ func TestLaunchdLogsToRotatingFile(t *testing.T) {
 }
 
 func TestSystemdEscapesSpecifiersAndDollars(t *testing.T) {
+	notOnWindows(t)
 	s := &Systemd{Cfg: ServiceConfig{CravvHome: "/home/u/100%$HOME", LogPath: "/home/u/100%$HOME/daemon.log"}}
 	unit := s.Unit("/opt/50%off/$bin/cravv-connect")
 	for _, want := range []string{
@@ -448,7 +461,7 @@ func TestClaudeInstallReplacesExistingEntry(t *testing.T) {
 	home := t.TempDir()
 	add := "claude mcp add --scope user cravv-connect -- " + bin + " mcp"
 	r := &fakeRunner{failNext: map[string]int{"claude mcp add": 1}} // already exists
-	c := &Claude{Home: home, Run: r, LookPath: found}
+	c := &Claude{Home: home, Run: r, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +474,7 @@ func TestClaudeInstallReplacesExistingEntry(t *testing.T) {
 func TestClaudeInstallReportsFailedReAdd(t *testing.T) {
 	home := t.TempDir()
 	r := &fakeRunner{fail: map[string]bool{"claude mcp add": true}}
-	c := &Claude{Home: home, Run: r, LookPath: found}
+	c := &Claude{Home: home, Run: r, LookPath: found, GOOS: "darwin"}
 	err := c.Install(bg, bin)
 	if err == nil || !strings.Contains(err.Error(), "claude mcp add --scope user cravv-connect -- "+bin+" mcp") ||
 		!strings.Contains(err.Error(), "removed") {
@@ -477,7 +490,7 @@ func TestClaudeSettingsNotHTMLEscaped(t *testing.T) {
 	path := filepath.Join(home, ".claude", "settings.json")
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"test -f a && echo <done>"}]}]}}`), 0o600)
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +517,7 @@ func TestClaudeAllowRules(t *testing.T) {
 	path := filepath.Join(home, ".claude", "settings.json")
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte(existingSettings), 0o600)
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +583,7 @@ func TestClaudeAllowRulesOnlyTouchWhatWeAdded(t *testing.T) {
 	mine := []string{"Bash(ls)", "mcp__cravv-connect__links", "mcp__cravv-connect__send_file", "Bash(cravv-connect listen:*)"}
 	b, _ := json.Marshal(map[string]any{"permissions": map[string]any{"allow": mine}})
 	os.WriteFile(path, b, 0o600)
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.InstallWith(bg, "/old/bin/cravv-connect", Options{AllowSend: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +626,7 @@ func TestClaudeAllowRulesOnlyTouchWhatWeAdded(t *testing.T) {
 // the user wrote under the same name is never touched.
 func TestClaudeSkill(t *testing.T) {
 	home := t.TempDir()
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
 	}
@@ -688,7 +701,7 @@ func (c *claudeCLI) Run(ctx context.Context, name string, args ...string) (strin
 // setup asks.
 func TestClaudeInstalledAndOutdated(t *testing.T) {
 	home := t.TempDir()
-	c := &Claude{Home: home, Run: &claudeCLI{home: home}, LookPath: found}
+	c := &Claude{Home: home, Run: &claudeCLI{home: home}, LookPath: found, GOOS: "darwin"}
 	check := func(what string, installed, outdated bool) {
 		t.Helper()
 		if c.Installed() != installed || c.Outdated() != outdated {

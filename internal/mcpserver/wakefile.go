@@ -6,7 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/cookwithcravv/cravv-connect/internal/shellarg"
 )
 
 // The wake token reaches the listener through a file only this user can
@@ -71,19 +72,21 @@ func (s *Session) RemoveWakeFile() {
 	}
 }
 
-// ListenerCommand is the background command that listens with wakeFile.
-func (s *Session) ListenerCommand(wakeFile string) string {
+// ListenerCommand is the background command that listens with wakeFile. ok
+// is false when no command line works: on Windows the agent may run it in
+// Git Bash or PowerShell, and some paths have no form that both accept.
+func (s *Session) ListenerCommand(wakeFile string) (command string, ok bool) {
 	prog := s.listenerProgram
 	if prog == "" {
-		prog = "cravv-connect"
+		prog = plainProgram
 	}
-	return shellQuote(prog) + " listen --wake-file " + shellQuote(wakeFile)
-}
-
-// shellQuote quotes s for a POSIX shell when needed.
-func shellQuote(s string) string {
-	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
-		return s
+	if s.goos != "windows" {
+		return shellarg.POSIX(prog) + " listen --wake-file " + shellarg.POSIX(wakeFile), true
 	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	prog, progOK := shellarg.WindowsProgram(prog)
+	file, fileOK := shellarg.BothWindowsShells(wakeFile)
+	if !progOK || !fileOK {
+		return "", false
+	}
+	return prog + " listen --wake-file " + file, true
 }

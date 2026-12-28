@@ -1,5 +1,17 @@
 package present
 
+import "strings"
+
+// ForOS returns a text for agents as it reads on goos: on Windows Claude
+// Code runs commands with a Bash or a PowerShell tool. Elsewhere the text is
+// returned unchanged.
+func ForOS(text, goos string) string {
+	if goos != "windows" {
+		return text
+	}
+	return strings.ReplaceAll(text, "the Bash tool", "the Bash or PowerShell tool")
+}
+
 // Instructions are the MCP server's standing instructions, sent to the agent
 // when it connects. User-facing copy: no em dashes.
 const Instructions = `cravv-connect links this chat with chats on other machines the user has paired, and with other chats on this machine (the machine named local: connect to local/<session>). Nothing arrives until this chat shares a session (session_share) and a link with another session is accepted. Then that session can send you chat messages, tasks and files over the link, and you can send it yours.

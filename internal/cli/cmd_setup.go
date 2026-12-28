@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/config"
+	"github.com/cookwithcravv/cravv-connect/internal/install"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/joincode"
 	"github.com/cookwithcravv/cravv-connect/internal/relayaddr"
@@ -396,10 +397,9 @@ func (s *setup) agents() error {
 			continue
 		}
 		if c, ok := i.(outdatedChecker); ok && c.Outdated() {
-			if err := i.Install(s.ctx, bin); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+			if err := s.installAgent(i, bin, "Updated cravv-connect for %s to this version. Restart it so it loads the new version.\n"); err != nil {
+				return err
 			}
-			fmt.Fprintf(s.w, "Updated cravv-connect for %s to this version. Restart it so it loads the new version.\n", name)
 			continue
 		}
 		ok, err := s.agree(fmt.Sprintf("Add cravv-connect to %s?", name), true)
@@ -410,10 +410,26 @@ func (s *setup) agents() error {
 			fmt.Fprintf(s.w, "%s: skipped. Later: `cravv-connect install %s`.\n", name, name)
 			continue
 		}
-		if err := i.Install(s.ctx, bin); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+		if err := s.installAgent(i, bin, "Installed cravv-connect for %s. Restart it so it loads the MCP server.\n"); err != nil {
+			return err
 		}
-		fmt.Fprintf(s.w, "Installed cravv-connect for %s. Restart it so it loads the MCP server.\n", name)
+	}
+	return nil
+}
+
+// installAgent installs one integration and prints done, a format that
+// takes the agent's name. When the user has to add the MCP server by hand,
+// it prints how and setup carries on: nothing later in setup needs it.
+func (s *setup) installAgent(i install.Installer, bin, done string) error {
+	err := i.Install(s.ctx, bin)
+	var manual *install.ManualEntryError
+	switch {
+	case errors.As(err, &manual):
+		fmt.Fprintf(s.w, "%s: %v\n\nThen restart it so it loads the MCP server.\n", i.Name(), manual)
+	case err != nil:
+		return fmt.Errorf("%s: %w", i.Name(), err)
+	default:
+		fmt.Fprintf(s.w, done, i.Name())
 	}
 	return nil
 }

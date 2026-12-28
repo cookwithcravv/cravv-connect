@@ -7,9 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+
+	"github.com/cookwithcravv/cravv-connect/internal/shellarg"
 )
 
 // claudeHookEvents are the Claude Code hook events cravv-connect uses.
@@ -29,7 +33,39 @@ type Claude struct {
 	// ConfigDir is CLAUDE_CONFIG_DIR when set: where Claude Code keeps
 	// .claude.json instead of the home folder.
 	ConfigDir string
+	// GOOS is the system to install for ("" is this one). Windows differs in
+	// the hooks, the allow rules, the skill and a missing claude command.
+	GOOS string
 }
+
+func (c *Claude) goos() string {
+	if c.GOOS != "" {
+		return c.GOOS
+	}
+	return runtime.GOOS
+}
+
+func (c *Claude) windows() bool { return c.goos() == "windows" }
+
+// ErrClaudeNotFound means the claude command, which registers the MCP
+// server, is not on PATH.
+var ErrClaudeNotFound = errors.New("claude CLI not found on PATH; install Claude Code first, or see docs/agents.md for manual setup")
+
+// ManualEntryError reports an install on Windows without the claude command
+// (only the VS Code extension is there): the hooks, the allow rules and the
+// skill are in place, and the user has to add the MCP server. It wraps
+// ErrClaudeNotFound.
+type ManualEntryError struct {
+	File  string // the file to add Entry to, as the user would type it
+	Entry string // the JSON to add
+}
+
+func (e *ManualEntryError) Error() string {
+	return "the claude command is not on PATH, so the MCP server could not be added. The hooks, the allow rules and the /cravv skill are in place. " +
+		"Add this to " + e.File + " (if the file already has \"mcpServers\", add only the \"" + ServerName + "\" part to it):\n\n" + e.Entry
+}
+
+func (e *ManualEntryError) Unwrap() error { return ErrClaudeNotFound }
 
 func (c *Claude) Name() string { return "claude" }
 
@@ -52,14 +88,47 @@ func (c *Claude) Install(ctx context.Context, bin string) error {
 // (usually because an entry already exists, for example with an old binary
 // path) does it remove the entry and add it again, so a working
 // registration is never removed when adding is impossible. Running it again
-// with the same options changes nothing.
+// with the same options changes nothing. On Windows a missing claude command
+// does not stop it: everything else is installed and the error is a
+// *ManualEntryError, unless the user already added the server.
 func (c *Claude) InstallWith(ctx context.Context, bin string, o Options) error {
 	if o.AllowSend && o.NoAllowSend {
 		return errors.New("--allow-send and --no-allow-send cannot be used together")
 	}
-	if _, err := c.LookPath("claude"); err != nil {
-		return errors.New("claude CLI not found on PATH; install Claude Code first, or see docs/agents.md for manual setup")
+	addByHand := false
+	if _, err := c.LookPath("claude"); err == nil {
+		if err := c.addServer(ctx, bin); err != nil {
+			return err
+		}
+	} else if !c.windows() {
+		return ErrClaudeNotFound
+	} else {
+		addByHand = c.registeredCommand() != bin
 	}
+	added, err := c.loadAllowState()
+	if err != nil {
+		return err
+	}
+	if err := c.editSettings(func(s map[string]any) {
+		c.setHooks(s, bin)
+		added = setClaudeAllow(s, c.allowRules(bin, o.AllowSend), added, o.NoAllowSend)
+	}); err != nil {
+		return err
+	}
+	if err := c.saveAllowState(added); err != nil {
+		return err
+	}
+	if err := c.writeSkill(); err != nil {
+		return err
+	}
+	if addByHand {
+		return c.manualEntry(bin)
+	}
+	return nil
+}
+
+// addServer registers the MCP server with the claude command.
+func (c *Claude) addServer(ctx context.Context, bin string) error {
 	add := []string{"mcp", "add", "--scope", "user", ServerName, "--", bin, "mcp"}
 	if _, err := c.Run.Run(ctx, "claude", add...); err != nil {
 		if _, rmErr := c.Run.Run(ctx, "claude", "mcp", "remove", "--scope", "user", ServerName); rmErr != nil {
@@ -70,20 +139,27 @@ func (c *Claude) InstallWith(ctx context.Context, bin string, o Options) error {
 				"run `claude %s` yourself, then run this install again", ServerName, err, strings.Join(add, " "))
 		}
 	}
-	added, err := c.loadAllowState()
+	return nil
+}
+
+// manualEntry is the *ManualEntryError for bin: what `claude mcp add` would
+// have written, and where.
+func (c *Claude) manualEntry(bin string) error {
+	entry, err := indentJSON(map[string]any{"mcpServers": map[string]any{
+		ServerName: struct {
+			Type    string   `json:"type"`
+			Command string   `json:"command"`
+			Args    []string `json:"args"`
+		}{"stdio", bin, []string{"mcp"}},
+	}})
 	if err != nil {
 		return err
 	}
-	if err := c.editSettings(func(s map[string]any) {
-		setClaudeHooks(s, shellQuote(bin)+" hook")
-		added = setClaudeAllow(s, claudeAllowRules(bin, o.AllowSend), added, o.NoAllowSend)
-	}); err != nil {
-		return err
+	file := `%USERPROFILE%\.claude.json`
+	if c.ConfigDir != "" {
+		file = c.claudeUserConfig()
 	}
-	if err := c.saveAllowState(added); err != nil {
-		return err
-	}
-	return c.writeSkill()
+	return &ManualEntryError{File: file, Entry: strings.TrimSpace(string(entry))}
 }
 
 // Uninstall removes the MCP server, our hook entries, the skill and only
@@ -103,7 +179,7 @@ func (c *Claude) Uninstall(ctx context.Context) error {
 		return c.removeAllowState()
 	}
 	if err := c.editSettings(func(s map[string]any) {
-		removeClaudeHooks(s)
+		c.removeHooks(s)
 		removeClaudeAllow(s, func(r string) bool { return slices.Contains(added, r) })
 	}); err != nil {
 		return err
@@ -133,7 +209,7 @@ func (c *Claude) inspect() integration {
 	if b, err := os.ReadFile(c.skillPath()); err == nil {
 		ours := strings.Contains(string(b), skillMarker)
 		in.ourSkill = ours
-		in.staleSkill = ours && string(b) != CravvSkill
+		in.staleSkill = ours && string(b) != c.skill()
 		in.skillOK = !ours || !in.staleSkill
 	}
 	if st, err := c.readAllowState(); err == nil {
@@ -175,18 +251,33 @@ func (c *Claude) claudeUserConfig() string {
 // the user (what `claude mcp add --scope user` writes). Reading the file
 // avoids `claude mcp get`, which starts the server to check it.
 func (c *Claude) mcpRegistered() bool {
+	_, ok := c.registeredServer()
+	return ok
+}
+
+// registeredCommand is the program that entry starts ("" without one).
+func (c *Claude) registeredCommand() string {
+	raw, _ := c.registeredServer()
+	var srv struct {
+		Command string `json:"command"`
+	}
+	_ = json.Unmarshal(raw, &srv)
+	return srv.Command
+}
+
+func (c *Claude) registeredServer() (json.RawMessage, bool) {
 	b, err := os.ReadFile(c.claudeUserConfig())
 	if err != nil {
-		return false
+		return nil, false
 	}
 	var cfg struct {
 		MCPServers map[string]json.RawMessage `json:"mcpServers"`
 	}
 	if json.Unmarshal(b, &cfg) != nil {
-		return false
+		return nil, false
 	}
-	_, ok := cfg.MCPServers[ServerName]
-	return ok
+	raw, ok := cfg.MCPServers[ServerName]
+	return raw, ok
 }
 
 // hooksPresent reports whether settings.json runs our hook on every event
@@ -200,6 +291,7 @@ func (c *Claude) hooksPresent() bool {
 		Hooks map[string][]struct {
 			Hooks []struct {
 				Command string `json:"command"`
+				Args    any    `json:"args"`
 			} `json:"hooks"`
 		} `json:"hooks"`
 	}
@@ -210,7 +302,7 @@ func (c *Claude) hooksPresent() bool {
 		found := false
 		for _, g := range s.Hooks[ev] {
 			for _, h := range g.Hooks {
-				found = found || isOurHook(h.Command)
+				found = found || c.isOurHook(h.Command, h.Args)
 			}
 		}
 		if !found {
@@ -237,31 +329,65 @@ func (c *Claude) editSettings(fn func(map[string]any)) error {
 		return err
 	}
 	fn(settings)
-	// No HTML escaping: hook commands like `a && b` must stay readable.
-	// Keys come out sorted (encoding/json sorts map keys).
+	out, err := indentJSON(settings)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(path, out, 0o600)
+}
+
+// indentJSON writes v without HTML escaping: hook commands like `a && b`
+// must stay readable. Keys come out sorted (encoding/json sorts map keys).
+func indentJSON(v any) ([]byte, error) {
 	var out bytes.Buffer
 	enc := json.NewEncoder(&out)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	if err := enc.Encode(settings); err != nil {
-		return err
+	if err := enc.Encode(v); err != nil {
+		return nil, err
 	}
-	return writeFileAtomic(path, out.Bytes(), 0o600)
+	return out.Bytes(), nil
 }
 
-// isOurHook reports whether a hook command runs `<...>/cravv-connect hook`.
-func isOurHook(cmd string) bool {
+// isOurHook reports whether a hook runs `<...>/cravv-connect hook`: as a
+// shell command, or on Windows also as a program with the args ["hook"].
+func (c *Claude) isOurHook(cmd string, args any) bool {
+	if c.windows() && args != nil {
+		list, ok := args.([]any)
+		return ok && len(list) == 1 && list[0] == "hook" && c.isOurProgram(cmd)
+	}
 	rest, ok := strings.CutSuffix(strings.TrimSpace(cmd), " hook")
 	if !ok {
 		return false
 	}
 	rest = strings.Trim(rest, `'"`)
-	return filepath.Base(rest) == ServerName
+	return c.isOurProgram(rest)
 }
 
-// setClaudeHooks replaces any cravv-connect hook entries with fresh ones.
-func setClaudeHooks(settings map[string]any, command string) {
-	removeClaudeHooks(settings)
+// isOurProgram reports whether a program path names cravv-connect. Windows
+// file names ignore case and end in .exe.
+func (c *Claude) isOurProgram(prog string) bool {
+	if !c.windows() {
+		return filepath.Base(prog) == ServerName
+	}
+	base := strings.ToLower(path.Base(strings.ReplaceAll(prog, `\`, "/")))
+	return strings.TrimSuffix(base, ".exe") == ServerName
+}
+
+// hookEntry is the hook that runs bin. On Windows it has args, so Claude
+// Code starts the program itself: a command line would run in Git Bash or
+// PowerShell, whichever is installed.
+func (c *Claude) hookEntry(bin string) map[string]any {
+	h := map[string]any{"type": "command", "command": shellarg.POSIX(bin) + " hook", "timeout": claudeHookTimeout}
+	if c.windows() {
+		h["command"], h["args"] = bin, []any{"hook"}
+	}
+	return h
+}
+
+// setHooks replaces any cravv-connect hook entries with fresh ones.
+func (c *Claude) setHooks(settings map[string]any, bin string) {
+	c.removeHooks(settings)
 	hooks, _ := settings["hooks"].(map[string]any)
 	if hooks == nil {
 		hooks = map[string]any{}
@@ -269,15 +395,15 @@ func setClaudeHooks(settings map[string]any, command string) {
 	for _, ev := range claudeHookEvents {
 		groups, _ := hooks[ev].([]any)
 		hooks[ev] = append(groups, map[string]any{
-			"hooks": []any{map[string]any{"type": "command", "command": command, "timeout": claudeHookTimeout}},
+			"hooks": []any{c.hookEntry(bin)},
 		})
 	}
 	settings["hooks"] = hooks
 }
 
-// removeClaudeHooks drops our hook commands, then any groups and events that
+// removeHooks drops our hook commands, then any groups and events that
 // became empty because of it. Everything else is left as it was.
-func removeClaudeHooks(settings map[string]any) {
+func (c *Claude) removeHooks(settings map[string]any) {
 	hooks, ok := settings["hooks"].(map[string]any)
 	if !ok {
 		return
@@ -302,7 +428,7 @@ func removeClaudeHooks(settings map[string]any) {
 			var rest []any
 			for _, h := range list {
 				if hm, ok := h.(map[string]any); ok {
-					if cmd, _ := hm["command"].(string); isOurHook(cmd) {
+					if cmd, _ := hm["command"].(string); c.isOurHook(cmd, hm["args"]) {
 						continue
 					}
 				}
