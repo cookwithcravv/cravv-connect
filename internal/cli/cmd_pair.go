@@ -57,9 +57,7 @@ func newJoinCmd(env *Env) *cobra.Command {
 // joinNow joins with a bind code and asks for the other machine's local name.
 func joinNow(ctx context.Context, env *Env, c Caller, code string) error {
 	var pending ipc.PendingPeerResult
-	if err := withUnlock(ctx, env, c, func() error {
-		return c.Call(ctx, ipc.MethodJoinStart, ipc.JoinStartParams{Code: code}, &pending)
-	}); err != nil {
+	if err := gated(ctx, env, c, ipc.MethodJoinStart, ipc.JoinStartParams{Code: code}, &pending); err != nil {
 		return err
 	}
 	return finalizePeer(ctx, env, c, pending)
@@ -69,9 +67,7 @@ func joinNow(ctx context.Context, env *Env, c Caller, code string) error {
 // is set), waits for the other machine and asks for its local name.
 func pairNow(ctx context.Context, env *Env, c Caller, qr bool) error {
 	var start ipc.PairStartResult
-	if err := withUnlock(ctx, env, c, func() error {
-		return c.Call(ctx, ipc.MethodPairStart, nil, &start)
-	}); err != nil {
+	if err := gated(ctx, env, c, ipc.MethodPairStart, nil, &start); err != nil {
 		return err
 	}
 	w := env.Stdout
@@ -80,9 +76,7 @@ func pairNow(ctx context.Context, env *Env, c Caller, qr bool) error {
 	}
 	fmt.Fprintln(w, "Waiting for the other machine...")
 	var pending ipc.PendingPeerResult
-	if err := withUnlock(ctx, env, c, func() error {
-		return c.Call(ctx, ipc.MethodPairAwait, ipc.PairAwaitParams{PendingID: start.PendingID}, &pending)
-	}); err != nil {
+	if err := gated(ctx, env, c, ipc.MethodPairAwait, ipc.PairAwaitParams{PendingID: start.PendingID}, &pending); err != nil {
 		return err
 	}
 	return finalizePeer(ctx, env, c, pending)
@@ -99,9 +93,7 @@ func finalizePeer(ctx context.Context, env *Env, c Caller, p ipc.PendingPeerResu
 		return err
 	}
 	var res ipc.PairFinalizeResult
-	if err := withUnlock(ctx, env, c, func() error {
-		return c.Call(ctx, ipc.MethodPairFinalize, ipc.PairFinalizeParams{PendingID: p.PendingID, Alias: alias}, &res)
-	}); err != nil {
+	if err := gated(ctx, env, c, ipc.MethodPairFinalize, ipc.PairFinalizeParams{PendingID: p.PendingID, Alias: alias}, &res); err != nil {
 		return err
 	}
 	fmt.Fprintf(w, "Paired with %s. Its sessions can now ask to link with yours; you decide each link.\n", terminalSafe(res.Alias))

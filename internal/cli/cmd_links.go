@@ -131,9 +131,7 @@ func newLinkAcceptCmd(env *Env) *cobra.Command {
 					fmt.Fprintf(w, "--- from the other machine ---\n%s\n---\n", terminalBlock(l.Wrapped))
 				}
 				var v ipc.LinkView
-				if err := withUnlock(ctx, env, c, func() error {
-					return c.Call(ctx, ipc.MethodLinkDecide, ipc.LinkDecideParams{Link: num, Accept: true, Permission: perm}, &v)
-				}); err != nil {
+				if err := gated(ctx, env, c, ipc.MethodLinkDecide, ipc.LinkDecideParams{Link: num, Accept: true, Permission: perm}, &v); err != nil {
 					return err
 				}
 				fmt.Fprintf(w, "Accepted link %d: %s/%s may now use %s.\n", v.Link, terminalSafe(v.Machine), terminalSafe(v.RemoteSession), terminalSafe(v.PermissionIn))
@@ -185,9 +183,7 @@ func newLinkPermitCmd(env *Env) *cobra.Command {
 				var v ipc.LinkView
 				err := c.Call(ctx, ipc.MethodLinkRestrict, params, &v)
 				if errors.Is(err, core.ErrAuthRequired) {
-					err = withUnlock(ctx, env, c, func() error {
-						return c.Call(ctx, ipc.MethodLinkPermit, params, &v)
-					})
+					err = gated(ctx, env, c, ipc.MethodLinkPermit, params, &v)
 				}
 				if err != nil {
 					return err

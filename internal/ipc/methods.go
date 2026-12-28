@@ -64,6 +64,7 @@ const (
 	MethodReviewList   = "review.list"
 	MethodReviewDecide = "review.decide"
 	MethodReviewCode   = "review.code"
+	MethodReviewHello  = "review.hello" // the daemon asks with Windows Hello
 )
 
 // Empty is the params or result of methods that carry nothing ({}).
@@ -321,12 +322,14 @@ type StatusResult struct {
 // SessionShareParams shares the chat on this connection. Visibility is
 // "private" (the default), "all-peers" or "peers:<alias>[,<alias>...]".
 // AgentSession is the agent's own chat ID (Claude Code's session ID), so
-// the chat's hooks find this session.
+// the chat's hooks find this session. NoListener says that the chat gets no
+// listener command, so its hooks name wait_for_message instead.
 type SessionShareParams struct {
 	Name         string `json:"name"`
 	Purpose      string `json:"purpose,omitempty"`
 	Visibility   string `json:"visibility,omitempty"`
 	AgentSession string `json:"agent_session,omitempty"`
+	NoListener   bool   `json:"no_listener,omitempty"`
 }
 
 // SharedSessionView is a local shared session. It never carries its ID.
@@ -360,6 +363,7 @@ type SessionSetParams struct {
 type SessionReattachParams struct {
 	ReattachToken string `json:"reattach_token"`
 	AgentSession  string `json:"agent_session,omitempty"`
+	NoListener    bool   `json:"no_listener,omitempty"`
 }
 
 // SessionListenParams blocks until the session holding the wake token has

@@ -78,6 +78,9 @@ type Session struct {
 // AgentSession returns the agent's own chat ID ("" if unknown).
 func (s *Session) AgentSession() string { return s.agentSession }
 
+// GOOS returns the system the agent runs on.
+func (s *Session) GOOS() string { return s.goos }
+
 // NewSession returns an unconnected session for projectDir.
 func NewSession(dial func(ctx context.Context) (Conn, error), projectDir string) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -214,7 +217,7 @@ func (s *Session) reattachLocked(ctx context.Context) {
 	if !s.pending || s.reattach == "" {
 		return
 	}
-	err := s.conn.Call(ctx, ipc.MethodSessionReattach, ipc.SessionReattachParams{ReattachToken: s.reattach, AgentSession: s.agentSession}, nil)
+	err := s.conn.Call(ctx, ipc.MethodSessionReattach, ipc.SessionReattachParams{ReattachToken: s.reattach, AgentSession: s.agentSession, NoListener: s.NoListener()}, nil)
 	switch {
 	case err == nil:
 		s.pending = false

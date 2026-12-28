@@ -39,6 +39,8 @@ type KillSwitch struct {
 	hooks   KillHooks
 	// kills counts the calls of Kill, also those while the switch is on.
 	kills atomic.Uint64
+	// onKill runs at the start of every Kill, before anything can wait.
+	onKill atomic.Pointer[func()]
 }
 
 // NewKillSwitch loads the persisted state.
@@ -61,6 +63,10 @@ func (k *KillSwitch) SetHooks(h KillHooks) {
 	defer k.mu.Unlock()
 	k.hooks = h
 }
+
+// OnKill sets what every Kill does first, also one while the switch is on. f
+// must not wait.
+func (k *KillSwitch) OnKill(f func()) { k.onKill.Store(&f) }
 
 // Killed reports the cached state; it is safe to call on hot paths. It is
 // already true while Kill runs its BeforeKill flush, so the IPC kill gate
@@ -86,6 +92,9 @@ func (k *KillSwitch) Kill(ctx context.Context) error {
 	// Before the lock: a ResumeIf that has it either sees this kill and
 	// refuses, or is over before the kill goes on.
 	k.kills.Add(1)
+	if f := k.onKill.Load(); f != nil {
+		(*f)()
+	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.killed.Load() {

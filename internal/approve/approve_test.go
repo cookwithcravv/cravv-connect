@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -109,6 +110,7 @@ type env struct {
 	log   *memLog
 	state *memState
 	s     *Service
+	kills atomic.Uint64
 }
 
 func newEnv(t *testing.T) *env {
@@ -125,7 +127,7 @@ func (e *env) restart() {
 		e.state = &memState{m: map[string]string{stateKey: e.state.m[stateKey]}, err: e.state.err}
 	}
 	e.ask = newAsker()
-	e.s = New(e.ask, e.clock, e.log, e.state)
+	e.s = New(e.ask, e.clock, e.log, e.state, e.kills.Load)
 	e.t.Cleanup(e.s.Close)
 }
 

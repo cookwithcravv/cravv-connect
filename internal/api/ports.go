@@ -67,6 +67,9 @@ type ReviewPort interface {
 	List(ctx context.Context, sessionID string) ([]ipc.ReviewItemView, error)
 	Decide(ctx context.Context, sessionID string, p ipc.ReviewDecideParams) (ipc.ReviewDecideResult, error)
 	ShowCode(ctx context.Context, sessionID, item string) error
+	// Hello asks the human with a Windows Hello prompt and accepts the item
+	// if they approve.
+	Hello(ctx context.Context, sessionID, item string) (ipc.ReviewDecideResult, error)
 }
 
 // ChatPort sends chat on link number link of the shared session sessionID.
@@ -167,6 +170,9 @@ type AuditPort interface {
 type HookPort interface {
 	Check(ctx context.Context, q ipc.HookCountsParams) (ipc.HookCountsResult, error)
 	Bind(ctx context.Context, agentSession, sessionID string)
+	// SetListener records whether the session's chat got a listener command.
+	// It has none on Windows when no command line works there.
+	SetListener(ctx context.Context, sessionID string, has bool)
 }
 
 // AuthPort checks the OS login password (implemented by *auth.Guard, which

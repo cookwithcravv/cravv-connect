@@ -58,11 +58,15 @@ func (a review) Decide(ctx context.Context, sessionID string, p ipc.ReviewDecide
 	if p.Code != "" {
 		dec = daemon.CodeDecider{Codes: a.d.Codes(), Item: p.Item, Code: p.Code, Answer: ans}
 	}
-	l, t, err := a.d.Review().Decide(ctx, sessionID, p.Item, dec)
+	return a.decide(ctx, sessionID, p.Item, dec)
+}
+
+func (a review) decide(ctx context.Context, sessionID, item string, dec daemon.Decider) (ipc.ReviewDecideResult, error) {
+	l, t, err := a.d.Review().Decide(ctx, sessionID, item, dec)
 	if err != nil {
 		return ipc.ReviewDecideResult{}, err
 	}
-	res := ipc.ReviewDecideResult{Item: p.Item, Link: l.Num}
+	res := ipc.ReviewDecideResult{Item: item, Link: l.Num}
 	switch {
 	case t != nil && t.State == core.TaskQueued:
 		res.Outcome = "approved"

@@ -375,6 +375,31 @@ on its own, within the chat tier (never `tasks-auto`). Do not give Full Disk
 Access to the terminal or IDE your agents run in, or decide with the password
 instead.
 
+### Approving with Windows Hello
+
+On Windows there are no codes: programs of the same user can read the text of
+notifications. `review_pending`, the CLI and the web UI ask with a Windows
+Hello prompt that the daemon shows itself.
+
+- **Read the prompt to its end.** It starts with our own words: what is asked,
+  the machine and its short ID, the link and level, the session, and the names
+  of files. What the other side wrote comes last, after "up to the end of this
+  prompt:". Everything behind these words is theirs, also when it looks like
+  a sentence or a number of ours. A line break in it shows as ⏎.
+- **The number** in the terminal or on the page must be the one at the start of
+  the prompt. A prompt that a chat asked for has none. If you did not ask for a
+  prompt, or are told that another one is open, cancel it: it is not yours.
+- **A prompt shows a text exactly or not at all.** A task longer than 280
+  characters, or with something in it that a person could not see or could
+  misread, cannot be approved with Windows Hello. Read it in full in
+  `cravv-connect approvals` or on the web UI's Approvals page; approving it
+  there needs your Windows password. **If you sign in with a PIN only and do
+  not know that password, you cannot approve such a task on this PC yet**,
+  unless your agent shows the form of `review_pending`, as Claude Code does in
+  a terminal. You can deny it, and ask the sender for a shorter one.
+- **What is applied is what was shown.** If the item changed or the kill switch
+  was used while the prompt was open, nothing is accepted.
+
 ## The web UI
 
 `cravv-connect ui` asks the daemon to serve a local page on `127.0.0.1`

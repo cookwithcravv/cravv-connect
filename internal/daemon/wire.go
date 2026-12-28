@@ -276,9 +276,11 @@ func assemble(opts Options, db store.Store) (*Daemon, error) {
 	d.inbox.AddReadObserver(taskReader{d})
 	d.attend = NewAttentionService(AttentionDeps{Sessions: d.shared, Inbox: db, Links: db, Tasks: db, Peers: db, Changes: d.inbox})
 	d.shared.AddObserver(d.attend)
-	d.approvals = approve.New(opts.Hello, opts.Clock, lg, db)
+	d.approvals = approve.New(opts.Hello, opts.Clock, lg, db, kill.Kills)
+	kill.OnKill(d.approvals.Killed)
 	d.codes = NewConfirmCodes(opts.Clock, opts.Desktop, WithCodeState(db))
 	d.hooks = NewHookService(d.shared, d.attend)
+	d.shared.AddObserver(d.hooks)
 	d.assembleManaged(db, lg)
 	d.svc.Store(d.build(identity))
 	// No connection survives a restart: every open session is away until

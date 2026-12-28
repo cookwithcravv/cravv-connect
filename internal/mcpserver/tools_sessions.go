@@ -26,6 +26,9 @@ type WakeKeeper interface {
 	// ListenerCommand is the command to run; ok is false when this system
 	// has none, and the chat waits with wait_for_message instead.
 	ListenerCommand(wakeFile string) (command string, ok bool)
+	// NoListener reports, before there is a wake file, that ListenerCommand
+	// will have none.
+	NoListener() bool
 	// ListenerNext is what the agent does after sharing.
 	ListenerNext(haveCommand bool) string
 }
@@ -34,6 +37,14 @@ type WakeKeeper interface {
 func agentSessionOf(c Caller) string {
 	if a, ok := c.(interface{ AgentSession() string }); ok {
 		return a.AgentSession()
+	}
+	return ""
+}
+
+// osOf returns the system the agent runs on, "" when c does not know it.
+func osOf(c Caller) string {
+	if s, ok := c.(interface{ GOOS() string }); ok {
+		return s.GOOS()
 	}
 	return ""
 }
@@ -97,6 +108,8 @@ func (sessionShareTool) Register(s *mcp.Server, c Caller) {
 		func(ctx context.Context, in sessionShareIn) (string, error) {
 			var r ipc.ShareResult
 			p := ipc.SessionShareParams{Name: in.Name, Purpose: in.Purpose, Visibility: in.Visibility, AgentSession: agentSessionOf(c)}
+			wk, keeps := c.(WakeKeeper)
+			p.NoListener = keeps && wk.NoListener()
 			if err := c.Call(ctx, ipc.MethodSessionShare, p, &r); err != nil {
 				return "", err
 			}
@@ -107,7 +120,7 @@ func (sessionShareTool) Register(s *mcp.Server, c Caller) {
 			if r.Resumed {
 				out.Resumed, out.Note = true, ResumedNote
 			}
-			if wk, ok := c.(WakeKeeper); ok {
+			if keeps {
 				if path, err := wk.WriteWakeFile(r.WakeToken); err == nil {
 					command, ok := wk.ListenerCommand(path)
 					if !ok {

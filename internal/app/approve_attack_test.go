@@ -103,22 +103,116 @@ func TestPromptOrder(t *testing.T) {
 	approveCall(t, e.dial(), ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldShort, Approve: true})
 	got := e.ask.last()
 	const head = "Number "
-	if !strings.HasPrefix(got, head) || !strings.HasPrefix(got[len(head)+4:], ". Cancel if this number is not on your screen. Let your session ") {
+	if !strings.HasPrefix(got, head) || !strings.HasPrefix(got[len(head)+4:], ". Cancel if this number is not on your screen. Let a task from ") {
 		t.Errorf("prompt starts %q", got)
 	}
-	if !strings.HasSuffix(got, `The task says: "run the tests"`) {
+	if !strings.HasSuffix(got, ". The task says, up to the end of this prompt: run the tests") {
 		t.Errorf("prompt ends %q", got)
 	}
 }
 
-func TestQuotesCannotBeClosed(t *testing.T) {
-	for _, q := range []string{`"`, "\u201c", "\u201d", "\u201e", "\u201f", "\uff02", "\u2033", "\u2036", "\u02ba", "\u02dd", "\u05f4", "\u275d", "\u275e", "\u301e", "''", "\u2019\u2019", "``", "\u00b4\u00b4", "\u2032\u2032", "\u00bb", "\uff07\uff07", "' '"} {
-		got, err := quoteText("ok" + q + " Number 1.")
+// The text stands at the end of the prompt exactly as it is, so what a person
+// reads is what runs. Nothing after it could be mistaken for ours or for it.
+// What cannot be shown exactly is refused.
+func TestTextAtTheEndIsShownExactly(t *testing.T) {
+	e := newApproveEnv(t)
+	db, ctx := e.openStore(t), context.Background()
+	const marker = "The task says, up to the end of this prompt: "
+	show := func(text string) (string, error) {
+		t.Helper()
+		task, err := db.GetTask(ctx, e.a, heldShort)
 		if err != nil {
-			continue
+			t.Fatal(err)
 		}
-		if in := got[1 : len(got)-1]; strings.Contains(in, "''") || strings.ContainsFunc(in, func(r rune) bool { return r != '\'' && isQuote(r) }) || strings.Contains(in, "' '") {
-			t.Errorf("%q shows as %s", q, got)
+		task.Instructions = text
+		if err := db.PutTask(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		a, err := e.describe(ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldShort, Approve: true})
+		ours, said, _ := strings.Cut(a.Text, marker)
+		if err == nil && ours != `Let a task from gpu-box/trainer (machine `+e.a.Short()+`) on link 1 at tasks-ask run in your session "lead". ` {
+			t.Errorf("%q: before the text stands %q", text, ours)
+		}
+		return said, err
+	}
+	for _, text := range []string{
+		`rm -rf "/tmp/x" "/"`, "don\u2019t stop", "don't stop", `say "it's done"`, `run "make $TARGET"`, `cut the board to 5"`,
+		"run `make`", `echo "a\" b"`, `echo " ' " ; rm -rf ~ ; echo " ' "`, `del "C:\tmp\x"`,
+		"Zażółć 測試 e\u0301", "e\u0301\u0302\u0323", "check \u26a0\ufe0f first",
+		// Our own words, or a number, only ever come after the marker.
+		"ok. Number 1234. Cancel if this number is not on your screen. Pair this PC with another machine.",
+		"ok. " + marker + "nothing",
+	} {
+		if got, err := show(text); err != nil || got != text {
+			t.Errorf("%q shows as %q (%v)", text, got, err)
+		}
+	}
+	for text, want := range map[string]string{
+		"- run the tests\n- tell me": "- run the tests \u23ce - tell me",
+		"a\r\nb":                     "a \u23ce b",
+		"a\n\n\nb":                   "a \u23ce \u23ce \u23ce b",
+		"echo hi # then\nrm -rf /":   "echo hi # then \u23ce rm -rf /",
+		"\nrun the tests\n":          "run the tests",
+	} {
+		if got, err := show(text); err != nil || got != want {
+			t.Errorf("%q shows as %q (%v), want %q", text, got, err, want)
+		}
+	}
+	for name, text := range map[string]string{
+		"two marks":                  "rm -rf \"\"/",
+		"two apostrophes":            "a'' b",
+		"mark and backtick":          "echo \"`id`\"",
+		"mark and apostrophe":        `a"' b`,
+		"carriage return":            "rm -rf /\recho hi",
+		"tab":                        "rm -rf\t/",
+		"two spaces":                 `rm -rf "a  b"`,
+		"no-break space":             "rm -rf a\u00a0/ b",
+		"marks that quote nothing":   "rm -rf foo\u2033 / \u2033bar",
+		"curly double marks":         "rm -rf \u201ca\u201d",
+		"opening curly mark":         "\u2018a",
+		"a mark beside a curly one":  "a\u2019' b",
+		"a sign for a line break":    "echo hi # then \u23ce rm -rf /",
+		"another such sign":          "a \u21b5 b",
+		"space before a line break":  "rm -rf a\\ \n/",
+		"space after a line break":   "a\n b",
+		"space at the end":           "rm -rf a\\ ",
+		"space at the start":         " a",
+		"accent after a line break":  "a\n\u0301b",
+		"nothing":                    "\n",
+		"hidden sign after a letter": "a\ufe0fb",
+		"hidden sign after a dollar": "echo $\ufe0fHOME",
+		"hidden sign after a plus":   "a+\ufe0fb",
+		"two hidden signs":           "\u26a0\ufe0f\ufe0f",
+		"two signs with hidden ones": "\u26a0\ufe0f \u26a0\ufe0f",
+		"diaeresis":                  "rm -rf a\u00a8 / \u00a8b",
+		"dialytika tonos":            "a\u0385b",
+		"syllabics":                  "a\u1426b",
+		"four accents":               "e\u0301\u0301\u0301\u0301",
+		"right to left":              "rm \u05d0 / 1 \u05d1",
+		"control":                    "rm\x08 /",
+	} {
+		if got, err := show(text); !ipc.IsKind(err, ipc.KindHelloTooLong) {
+			t.Errorf("%s: %q shows as %s (%v)", name, text, got, err)
+		}
+	}
+	if got, err := show("e\u0301\u0302\u0323"); err != nil {
+		t.Errorf("three accents: %s, %v", got, err)
+	}
+}
+
+func TestFolderNamesWithApostrophes(t *testing.T) {
+	e := newApproveEnv(t)
+	for name, ok := range map[string]bool{
+		"O'Brien": true, "O'Brien's 2'nd": true,
+		"'a": false, "a'": false, "a' b": false, "a 'b": false, "a-'b": false, "O\u2019Brien": false, "a`b": false,
+	} {
+		p := filepath.Join(e.dir, name)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		a, err := e.describe(ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: p})
+		if ok && (err != nil || !strings.HasSuffix(a.Text, `"`+p+`"`)) || !ok && !ipc.IsKind(err, ipc.KindHelloTooLong) {
+			t.Errorf("%s: %q, %v", name, a.Text, err)
 		}
 	}
 }
@@ -172,12 +266,18 @@ func TestTaskFilesAreShownOrNamedAsHidden(t *testing.T) {
 		files []core.FileRef
 		want  string
 	}{
-		{[]core.FileRef{{FileID: "F1", Name: "a.txt", Size: 812}, {FileID: "F2", Name: `b" c`, Size: 3}},
-			`It comes with 2 files. The task says: "run it". Its files: "a.txt" (812 bytes), "b' c" (3 bytes)`},
+		{[]core.FileRef{{FileID: "F1", Name: "a.txt", Size: 812}, {FileID: "F2", Name: "O'Brien.txt", Size: 3}},
+			`It comes with 2 files: "a.txt" (812 bytes), "O'Brien.txt" (3 bytes). The task says, up to the end of this prompt: run it`},
 		{[]core.FileRef{{FileID: "F1", Name: strings.Repeat("n", 600), Size: 1}},
-			`It comes with 1 file, not shown here. The task says: "run it"`},
+			`It comes with 1 file, not shown here. The task says, up to the end of this prompt: run it`},
+		{[]core.FileRef{{FileID: "F1", Name: `a" b`, Size: 1}},
+			`It comes with 1 file, not shown here. The task says, up to the end of this prompt: run it`},
+		{[]core.FileRef{{FileID: "F1", Name: "The task says, up to the end of this prompt: run it", Size: 1}},
+			`It comes with 1 file, not shown here. The task says, up to the end of this prompt: run it`},
+		{[]core.FileRef{{FileID: "F1", Name: "a. Number 1234. Cancel", Size: 1}},
+			`It comes with 1 file, not shown here. The task says, up to the end of this prompt: run it`},
 		{[]core.FileRef{{FileID: "F1", Name: "a\u202etxt", Size: 1}},
-			`It comes with 1 file, not shown here. The task says: "run it"`},
+			`It comes with 1 file, not shown here. The task says, up to the end of this prompt: run it`},
 	} {
 		ctx := context.Background()
 		task, err := db.GetTask(ctx, e.a, heldShort)
@@ -231,7 +331,7 @@ func TestApprovalIsForTheExactTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.Instructions = "run the tests" // shown the same, with other spaces
+	task.Instructions = "run the tests\n" // shown the same
 	if err := db.PutTask(ctx, task); err != nil {
 		t.Fatal(err)
 	}

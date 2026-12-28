@@ -153,6 +153,11 @@ func (f fReview) Decide(_ context.Context, sessionID string, p ipc.ReviewDecideP
 	return ipc.ReviewDecideResult{Item: p.Item, Outcome: "accepted", Link: 3, Permission: "tasks-ask"}, nil
 }
 
+func (f fReview) Hello(_ context.Context, sessionID, item string) (ipc.ReviewDecideResult, error) {
+	f.record("review.hello %s %s", sessionID, item)
+	return ipc.ReviewDecideResult{Item: item, Outcome: "accepted", Link: 3, Permission: "tasks-ask"}, nil
+}
+
 func (f fReview) ShowCode(_ context.Context, sessionID, item string) error {
 	f.record("review.code %s %s", sessionID, item)
 	return nil

@@ -232,7 +232,7 @@ password. Everywhere else these methods answer `hello_unavailable`.
    its own words, what that call would do, and returns a 4-digit `number`.
    The client shows the number. The prompt starts with the same one, so the
    person can cancel a prompt that something else caused. What somebody else
-   wrote (a task, file names, a note) comes last, in quotes.
+   wrote (a task, a note) comes last and runs to the end of the prompt.
 2. `approval.wait` waits for the answer: `{}` when the person approved.
 3. The client makes the call on the same connection within 1 minute.
 
@@ -245,7 +245,8 @@ given and not used.
   case and one that comes twice (`bad_request`).
 - An approval is for one connection, one method and those exact params. It is
   used once, and it never opens the 10-minute password window.
-  `approval.start` closes that window if it was open on the connection.
+  `approval.start` closes that window if it was open on the connection;
+  `pair.await` for a pairing started in it works until it would have ended.
 - When the call comes, the daemon builds the text again. If it is not the
   text the person saw (a machine was renamed, a folder now leads elsewhere),
   the call fails with `approval_changed`. The call runs with what the prompt
@@ -253,7 +254,7 @@ given and not used.
   alias, the very session that had the name.
 - **The kill switch ends approvals.** One from before a `kill` fails with
   `approval_changed`, also after a `resume`, and so do its follow-ups with
-  `auth_required`. `resume` can only be approved while the switch is on.
+  `auth_required`. A prompt that is open is withdrawn. `resume` can only be approved while the switch is on.
 - **Methods that can be approved:** `pair.start`, `join.start`,
   `pair.finalize`, `approvals.list`, `approvals.decide`, `link.decide` (to
   accept), `link.permit`, `link.connect_as`, `allow_path.add`, `resume` and
@@ -262,15 +263,27 @@ given and not used.
   connection for that pairing. After an approved `approvals.list`,
   `approvals.decide` with `approve: false` works on that connection for 10
   minutes. `pair.finalize`, and each task that is approved, need their own.
-- **What does not fit is refused.** These fail with `hello_too_long`, and the
-  password still works: a task or note longer than 280 characters, a prompt
-  longer than 600 characters in all, text or a path with characters a person
-  cannot see, and a folder path with a quotation mark of any kind or two
-  spaces in a row. Text is not shown letter by letter: line breaks and runs of
-  spaces show as one space, and runs of quotation marks as one apostrophe. The
-  names of a task's files are left out when they do not fit or cannot be
-  shown; the prompt then says how many files there are and that they are not
-  shown.
+- **Order.** The number, then in the daemon's own words what is asked, the
+  machine (alias and short ID), the link and its level, the session, and the
+  names of a task's files. Then `The task says, up to the end of this prompt:`
+  and the text itself. Nothing follows it, so it needs no quotes, and whatever
+  it says stands behind the daemon's words.
+- **What cannot be shown exactly is refused.** The text is shown as it is.
+  Only a line break shows as ` ⏎ `, and line breaks before and after the text
+  are left out. These fail with `hello_too_long`: a text longer than 280
+  characters, a prompt longer than 600 in all, and a text that already has a
+  sign for a line break, or has a tab, two spaces in a row, a space at the
+  start or end of a line, characters a person cannot see, letters written from
+  right to left, more than 3 accents on one character, two quotation marks
+  next to each other, a quotation mark other than `"`, `'`, the backtick and
+  `’`, or U+FE0F more than once or after anything but a symbol. A folder path
+  stands in quotes and may have no quotation mark but a `'` inside a word
+  (`O'Brien`). The names of a task's files follow the same rule, and may not
+  have a colon, or a full stop before a space, as our sentences do. When one
+  cannot be shown, or they do not fit, the prompt says how many files there
+  are and that they are not shown.
+- A task refused this way needs the password. A person who only knows their
+  PIN cannot approve it on that PC.
 - **Limits.** One prompt at a time (`hello_busy`), open for at most 2
   minutes. After 3 prompts in a row that were not approved, `hello_blocked`
   for 15 minutes. Closing the connection withdraws its prompt. That does not
@@ -338,6 +351,7 @@ run's connection may call it.
 | `resume` | password | yes | no |
 | `review.code` | shared session | no | no |
 | `review.decide` | shared session | no | no |
+| `review.hello` | shared session | no | no |
 | `review.list` | shared session | no | no |
 | `session.close` | shared session | no | no |
 | `session.listen` | nothing | no | no |
@@ -373,8 +387,8 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | Method | Params | Result |
 |---|---|---|
 | `session.register` | `{agent, project_dir, pid}` | `{name}` |
-| `session.share` | `{name, purpose?, visibility?, agent_session?}` | `{session: SharedSessionView, wake_token, reattach_token, resumed?}` |
-| `session.reattach` | `{reattach_token, agent_session?}` | `SharedSessionView` |
+| `session.share` | `{name, purpose?, visibility?, agent_session?, no_listener?}` | `{session: SharedSessionView, wake_token, reattach_token, resumed?}` |
+| `session.reattach` | `{reattach_token, agent_session?, no_listener?}` | `SharedSessionView` |
 | `session.close` | `{}` | `{}` |
 | `session.set` | `{purpose?, visibility?}` | `SharedSessionView` |
 | `session.listen` | `{wake_token, timeout_s?}` | `ListenResult` |
@@ -382,7 +396,10 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 
 - **`session.share`** fails with `bad_request` when this connection already
   shares an open session or the name is taken (section 3.2: an away session
-  of the same agent and folder is taken over instead).
+  of the same agent and folder is taken over instead). `no_listener`, here
+  and in `session.reattach`, says that the chat has no listener command (on
+  Windows some paths have no form that works in every shell): its hooks then
+  name `wait_for_message` instead of the listener.
 - **`session.close`** closes the session and every link it has
   (`link.closed{session_closed}` to each peer); pending requests to it are
   rejected. A listener waiting on the session exits with a line saying the
@@ -459,6 +476,7 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | `review.list` | `{}` | `{items: [ReviewItemView]}` |
 | `review.decide` | `{item, accept, permission?, code?}` | `{item, outcome, link, permission?}` |
 | `review.code` | `{item}` | `{}` |
+| `review.hello` | `{item}` | `{item, outcome, link, permission?}` |
 | `hook.counts` | `{cwd, session_id?, event?, stop_hook_active?}` | `{notice, unread, approvals, block?, reason?}` |
 
 - **`inbox.check`** returns the session's unread items (default 50, at
@@ -484,6 +502,23 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 - **`review.code`** shows the item's code in a desktop notification; the
   code never travels over IPC. `no_desktop` when this machine shows no
   notifications (every machine but macOS).
+- **`review.hello`** makes the daemon ask the human with a Windows Hello
+  prompt, and waits for the answer. The prompt says what is accepted, from
+  which machine (alias and short ID) and session, the link number and the
+  exact level, then what the other side wrote, up to the end. A link's purpose
+  is the first line of that and its note the rest. It carries no
+  number, because the chat's model controls what the chat shows. Approving
+  accepts the item at the chat tier: a link at the level asked, at most
+  `tasks-ask`, or the one task. Anything else leaves it pending;
+  `review.decide` rejects without a prompt. The limits of section 4.1 apply:
+  `hello_too_long` also when a link's purpose and note together are longer
+  than 280 characters, `hello_cancelled`, `hello_busy`, `hello_blocked`, and
+  `hello_unavailable` everywhere but on Windows. After a prompt that was not
+  approved the session gets no other one for a minute (`hello_busy`). The
+  prompt is withdrawn when its item is decided elsewhere, changes, or its link
+  closes. If the item changed while the
+  prompt was open, or the kill switch was used, nothing is accepted
+  (`approval_changed`, or `bad_transition` when it was decided elsewhere).
 - **`hook.counts`** answers a Claude Code hook for the chat `session_id`
   (or, when that is unknown, the newest open session of `cwd` no chat has
   claimed). `notice` is one line naming only local aliases, link numbers
@@ -809,7 +844,7 @@ claimed it yet, so a slow session and a stuck one look different.
 | `hello_cancelled` | The person did not approve the prompt within 2 minutes |
 | `hello_busy` | Another prompt is open, or one was just abandoned |
 | `hello_blocked` | Too many prompts were not approved; use the password or wait 15 minutes |
-| `hello_too_long` | The prompt could not show all of it; use the password |
+| `hello_too_long` | The prompt could not show it in full and exactly; use the password |
 | `approval_changed` | The call would no longer do what the person approved |
 | `rate_limited` | `review.list` more than 6 times a minute |
 | `already_claimed` | Another session claimed the task |

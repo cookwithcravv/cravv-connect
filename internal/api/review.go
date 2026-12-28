@@ -13,6 +13,7 @@ func (h *handlers) registerReview(s *ipc.Server) {
 	s.Register(ipc.MethodReviewList, ipc.Typed(h.reviewList), ipc.GateShared)
 	s.Register(ipc.MethodReviewDecide, ipc.Typed(h.reviewDecide), ipc.GateShared)
 	s.Register(ipc.MethodReviewCode, ipc.Typed(h.reviewCode), ipc.GateShared)
+	s.Register(ipc.MethodReviewHello, ipc.Typed(h.reviewHello), ipc.GateShared)
 }
 
 func (h *handlers) reviewList(ctx context.Context, cs *ipc.ConnState, _ ipc.Empty) (any, error) {
@@ -40,4 +41,13 @@ func (h *handlers) reviewCode(ctx context.Context, cs *ipc.ConnState, p ipc.Revi
 		return nil, err
 	}
 	return nil, h.p.Review.ShowCode(ctx, cs.Shared(), p.Item)
+}
+
+// reviewHello waits until the human answered the prompt. A connection that
+// ends withdraws it.
+func (h *handlers) reviewHello(ctx context.Context, cs *ipc.ConnState, p ipc.ReviewItemParams) (any, error) {
+	if err := required("item", p.Item); err != nil {
+		return nil, err
+	}
+	return h.p.Review.Hello(ctx, cs.Shared(), p.Item)
 }

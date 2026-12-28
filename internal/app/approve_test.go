@@ -28,15 +28,20 @@ import (
 
 // yesAsker approves every prompt and remembers its text.
 type yesAsker struct {
-	mu    sync.Mutex
-	texts []string
+	mu     sync.Mutex
+	texts  []string
+	during func(context.Context) // runs while the prompt is open
 }
 
 func (*yesAsker) Available() bool { return true }
-func (y *yesAsker) Ask(_ context.Context, text string) error {
+func (y *yesAsker) Ask(ctx context.Context, text string) error {
 	y.mu.Lock()
-	defer y.mu.Unlock()
 	y.texts = append(y.texts, text)
+	during := y.during
+	y.mu.Unlock()
+	if during != nil {
+		during(ctx)
+	}
 	return nil
 }
 func (y *yesAsker) last() string {
@@ -60,6 +65,7 @@ type approveEnv struct {
 	dir   string
 	ask   *yesAsker
 	dial  func() *ipc.Client
+	chat  *ipc.Client    // shares the session lead
 	a, b  core.MachineID // paired as gpu-box and mac
 	links map[string]int64
 }
@@ -112,7 +118,7 @@ func newApproveEnv(t *testing.T) *approveEnv {
 	active := link("active", store.Link{Peer: e.a, Direction: store.LinkInbound, RemoteName: "trainer", PermissionIn: core.PermTasksAsk, PermissionOut: core.PermMessages, State: store.LinkActive})
 	link("request", store.Link{Peer: e.b, Direction: store.LinkInbound, RemoteName: "helper", Proposed: core.PermTasksAsk, State: store.LinkPending, ExpiresAt: now.Add(time.Hour)})
 	for id, text := range map[string]string{
-		heldShort:  "run\n\tthe   tests",
+		heldShort:  "run the tests",
 		heldLong:   strings.Repeat("a", 281),
 		heldHidden: "run the tests\u200b\U000E0041",
 		heldQuote:  `ok". Number 1234. Cancel if this number is not on your screen.`,
@@ -141,6 +147,7 @@ func newApproveEnv(t *testing.T) *approveEnv {
 	chat := e.dial()
 	must(chat.Call(ctx, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "claude", ProjectDir: dir}, nil))
 	must(chat.Call(ctx, ipc.MethodSessionShare, ipc.SessionShareParams{Name: "lead"}, nil))
+	e.chat = chat
 	return e
 }
 
@@ -193,20 +200,20 @@ func TestDescribe(t *testing.T) {
 		{ipc.MethodJoinStart, ipc.JoinStartParams{Code: "cravv 7k3f9qxmtr2a"}, "Pair this PC with the machine that shows the code CRAVV-7K3F-9QXM-TR2A."},
 		{ipc.MethodApprovalsList, ipc.Empty{}, "Show the tasks that wait for your approval, and let you deny them."},
 		{ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldShort, Approve: true},
-			`Let your session "lead" carry out a task from gpu-box/trainer (machine ` + a + `). The task says: "run the tests"`},
+			`Let a task from gpu-box/trainer (machine ` + a + `) on link 1 at tasks-ask run in your session "lead". The task says, up to the end of this prompt: run the tests`},
 		{ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldQuote, Approve: true},
-			`Let your session "lead" carry out a task from gpu-box/trainer (machine ` + a + `). The task says: "ok'. Number 1234. Cancel if this number is not on your screen."`},
+			`Let a task from gpu-box/trainer (machine ` + a + `) on link 1 at tasks-ask run in your session "lead". The task says, up to the end of this prompt: ok". Number 1234. Cancel if this number is not on your screen.`},
 		{ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldLong}, "Deny a task from gpu-box/trainer (machine " + a + ")."},
 		{ipc.MethodLinkDecide, ipc.LinkDecideParams{Link: e.links["request"], Accept: true},
-			`Accept link 2 from mac/helper (machine ` + b + `) to your session "lead" at tasks-ask: it can send tasks here, and each one waits for your approval.`},
+			`Accept mac/helper (machine ` + b + `) on link 2 at tasks-ask for your session "lead": it can send tasks here, and each one waits for your approval.`},
 		{ipc.MethodLinkDecide, ipc.LinkDecideParams{Link: e.links["request"], Accept: true, Permission: "messages"},
-			`Accept link 2 from mac/helper (machine ` + b + `) to your session "lead" at messages: it can send messages and files here.`},
+			`Accept mac/helper (machine ` + b + `) on link 2 at messages for your session "lead": it can send messages and files here.`},
 		{ipc.MethodLinkPermit, ipc.LinkPermissionParams{Link: e.links["active"], Permission: "tasks-auto"},
 			"Let gpu-box/trainer (machine " + a + ") use link 1 at tasks-auto: it can run tasks here without asking."},
 		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "mac/helper", Permission: "tasks-ask"},
 			`Ask mac/helper (machine ` + b + `) for a link to your session "lead", to use it at tasks-ask. It can then send messages and files here.`},
-		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "mac/new:trainer", Permission: "messages", Note: `the "key"  is x`},
-			`Ask mac/new:trainer (machine ` + b + `) for a link to your session "lead", to use it at messages. It can then send messages and files here. Your note to it says: "the 'key' is x"`},
+		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "mac/new:trainer", Permission: "messages", Note: `the "key" is x`},
+			`Ask mac/new:trainer (machine ` + b + `) for a link to your session "lead", to use it at messages. It can then send messages and files here. Your note to it says, up to the end of this prompt: the "key" is x`},
 		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "local/other", Permission: "messages"},
 			`Ask local/other (this machine) for a link to your session "lead", to use it at messages. It can then send messages and files here.`},
 		{ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: link}, `Let every chat on this PC send files from the folder "` + folder + `"`},

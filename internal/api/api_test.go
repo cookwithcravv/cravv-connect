@@ -146,6 +146,7 @@ func TestEveryMethodRegisteredWithGate(t *testing.T) {
 		ipc.MethodReviewList:      ipc.GateShared,
 		ipc.MethodReviewDecide:    ipc.GateShared,
 		ipc.MethodReviewCode:      ipc.GateShared,
+		ipc.MethodReviewHello:     ipc.GateShared,
 	}
 	got := srv.Methods()
 	if len(got) != len(want) {
@@ -488,6 +489,14 @@ func TestShareAndReattachBindTheAgentChat(t *testing.T) {
 	}
 	if got := h.w.lastCall(); got != "bind chat-2 S1" {
 		t.Fatalf("reattach: %q", got)
+	}
+	// A chat without a listener command, and without an ID.
+	c3 := h.session(t)
+	if err := c3.Call(bg, ipc.MethodSessionReattach, ipc.SessionReattachParams{ReattachToken: res.ReattachToken, NoListener: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.w.lastCall(); got != "no listener S1" {
+		t.Fatalf("no listener: %q", got)
 	}
 }
 

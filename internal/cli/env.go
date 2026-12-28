@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"runtime"
 
 	"github.com/cookwithcravv/cravv-connect/internal/app"
 	"github.com/cookwithcravv/cravv-connect/internal/config"
@@ -52,6 +53,20 @@ type Env struct {
 	ServiceSetup ServiceInstaller  // installs the login service; nil when unsupported
 	Agents       *install.Registry // agent installers; nil disables `install`
 	Setup        SetupSystem       // network and processes for `setup`; nil uses the real ones
+
+	// GOOS is the system the commands run on; empty means this one.
+	GOOS string
+	// Console opens the console a person is looking at, to show them the number
+	// of a Windows Hello prompt. It fails when there is none. Nil outside
+	// Windows: no prompt is ever started then.
+	Console func() (io.WriteCloser, error)
+}
+
+func (e *Env) goos() string {
+	if e.GOOS != "" {
+		return e.GOOS
+	}
+	return runtime.GOOS
 }
 
 // ServiceInstaller installs and removes the login service.
@@ -75,6 +90,7 @@ func DefaultEnv() *Env {
 		},
 		Spawn:      spawnDetached,
 		Executable: os.Executable,
+		Console:    openConsole,
 		OpenSettings: func(dbPath string) (store.SettingsStore, func() error, error) {
 			db, err := sqlite.Open(dbPath)
 			if err != nil {

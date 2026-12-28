@@ -24,6 +24,7 @@ type daemonFake struct {
 	t        *testing.T
 	srv      *ipc.Server
 	sock     string
+	goos     string // the agent's system when a test's Options do not say
 	mu       sync.Mutex
 	regs     []ipc.SessionRegisterParams
 	sessions []string
@@ -97,6 +98,9 @@ func connectWith(t *testing.T, d *daemonFake, clientName string, opts Options, c
 	ctx := context.Background()
 	opts.Dial = func(ctx context.Context) (Conn, error) { return ipc.DialContext(ctx, d.sock) }
 	opts.ProjectDir, opts.Version, opts.AgentSession = "/work/glow-v2", "test", "chat-1"
+	if opts.GOOS == "" {
+		opts.GOOS = d.goos
+	}
 	srv, sess := New(opts)
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(ctx, st, nil)

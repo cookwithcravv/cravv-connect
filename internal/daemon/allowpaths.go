@@ -95,13 +95,14 @@ func (a *AllowPaths) Resolve(dir string) (string, error) {
 	return real, nil
 }
 
-// resolveFolder is the one place that decides where a folder leads.
+// resolveFolder is the one place that decides where a folder leads. RealPath
+// also follows Windows junctions, which filepath.EvalSymlinks does not.
 func resolveFolder(dir string) (string, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
 	}
-	return filepath.EvalSymlinks(abs)
+	return pathguard.RealPath(abs)
 }
 
 func (a *AllowPaths) store(ctx context.Context, real string) error {

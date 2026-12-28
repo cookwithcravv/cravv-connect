@@ -55,6 +55,7 @@ type reviewDaemon struct {
 
 func newReviewDaemon(t *testing.T, items ...ipc.ReviewItemView) *reviewDaemon {
 	r := &reviewDaemon{daemonFake: newDaemonFake(t), items: items}
+	r.goos = "darwin" // Windows has tests of its own
 	r.handle(ipc.MethodReviewList, ipc.GateSession, func(*ipc.ConnState, json.RawMessage) (any, error) {
 		return ipc.ReviewListResult{Items: r.items}, nil
 	})

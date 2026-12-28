@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -62,7 +63,26 @@ type fakeDaemon struct {
 	calls []recorded
 	sock  string
 	home  string
+
+	goos    string // Env.GOOS
+	console *fakeConsole
 }
+
+// fakeConsole is the person's console: what was written to it stays.
+type fakeConsole struct {
+	bytes.Buffer
+	closed bool
+	broken error // what writing gives
+}
+
+func (c *fakeConsole) Write(p []byte) (int, error) {
+	if c.broken != nil {
+		return 0, c.broken
+	}
+	return c.Buffer.Write(p)
+}
+
+func (c *fakeConsole) Close() error { c.closed = true; return nil }
 
 func newFakeDaemon(t *testing.T) *fakeDaemon {
 	t.Helper()
@@ -71,7 +91,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	fd := &fakeDaemon{t: t, srv: ipc.NewServer(ipc.Options{}), sock: config.SocketPath(dir), home: dir}
+	fd := &fakeDaemon{t: t, srv: ipc.NewServer(ipc.Options{}), goos: "linux", sock: config.SocketPath(dir), home: dir}
 	fd.handle(ipc.MethodAuthUnlock, ipc.GateAllowWhenKilled, func(cs *ipc.ConnState, p json.RawMessage) (any, error) {
 		var up ipc.UnlockParams
 		json.Unmarshal(p, &up)
@@ -146,7 +166,7 @@ type run struct {
 func (fd *fakeDaemon) env(p *fakePrompter, stdin string) (*Env, *bytes.Buffer, *bytes.Buffer) {
 	var out, errb bytes.Buffer
 	env := &Env{
-		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, Prompt: p,
+		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, Prompt: p, GOOS: fd.goos,
 		Paths: func() (config.Paths, error) {
 			return config.Paths{Home: fd.home, Config: filepath.Join(fd.home, "config.toml"), DB: filepath.Join(fd.home, "store.db"),
 				Socket: fd.sock, Log: filepath.Join(fd.home, "daemon.log")}, nil
@@ -158,6 +178,9 @@ func (fd *fakeDaemon) env(p *fakePrompter, stdin string) (*Env, *bytes.Buffer, *
 		},
 	}
 	env.Dial = func(ctx context.Context) (Caller, error) { return ipc.DialContext(ctx, fd.sock) }
+	if fd.console != nil {
+		env.Console = func() (io.WriteCloser, error) { return fd.console, nil }
+	}
 	return env, &out, &errb
 }
 

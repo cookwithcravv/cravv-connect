@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/spf13/cobra"
 )
@@ -43,7 +44,12 @@ func newResumeCmd(env *Env) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			return withConn(ctx, env, func(c Caller) error {
-				if err := withUnlock(ctx, env, c, func() error { return c.Call(ctx, ipc.MethodResume, nil, nil) }); err != nil {
+				err := gated(ctx, env, c, ipc.MethodResume, nil, nil)
+				if errors.Is(err, core.ErrBadTransition) { // only Windows Hello looks first
+					fmt.Fprintln(env.Stdout, "The kill switch is not on. Nothing changed.")
+					return nil
+				}
+				if err != nil {
 					return err
 				}
 				fmt.Fprintln(env.Stdout, "Kill switch is off. Traffic resumed.")
@@ -65,9 +71,7 @@ func newAllowPathCmd(env *Env) *cobra.Command {
 				return err
 			}
 			return withConn(ctx, env, func(c Caller) error {
-				if err := withUnlock(ctx, env, c, func() error {
-					return c.Call(ctx, ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: dir}, nil)
-				}); err != nil {
+				if err := gated(ctx, env, c, ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: dir}, nil); err != nil {
 					return err
 				}
 				fmt.Fprintf(env.Stdout, "Agents may now send files from %s.\n", dir)
@@ -98,11 +102,8 @@ func newResetIdentityCmd(env *Env) *cobra.Command {
 				if strings.TrimSpace(ans) != short {
 					return errors.New("confirmation did not match; nothing changed")
 				}
-				if err := unlock(ctx, env, c); err != nil {
-					return err
-				}
 				var res ipc.ResetIdentityResult
-				if err := c.Call(ctx, ipc.MethodResetIdentity, nil, &res); err != nil {
+				if err := gated(ctx, env, c, ipc.MethodResetIdentity, nil, &res); err != nil {
 					return err
 				}
 				fmt.Fprintln(env.Stdout, "Identity reset. Pair with your peers again using `cravv-connect pair`.")

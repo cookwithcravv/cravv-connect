@@ -328,6 +328,12 @@ func (f fHook) Bind(_ context.Context, agentSession, sessionID string) {
 	f.record("bind " + agentSession + " " + sessionID)
 }
 
+func (f fHook) SetListener(_ context.Context, sessionID string, has bool) {
+	if !has {
+		f.record("no listener " + sessionID)
+	}
+}
+
 type fAuth struct{ *world }
 
 func (f fAuth) Check(pw string) error {

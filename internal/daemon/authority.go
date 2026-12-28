@@ -58,6 +58,12 @@ type DecisionRequest struct {
 type DecisionAnswer struct {
 	Accept     bool
 	Permission core.Permission
+	// Via, if set, says in the audit log how the person answered.
+	Via string
+	// Check, if set, runs at the moment the answer is applied, inside the
+	// store's transaction, with the item as it is then (Alias is not set). An
+	// error applies nothing. It must not call the store.
+	Check func(now DecisionRequest) error
 }
 
 // ErrNoDecision means the human gave no answer: the form was declined,

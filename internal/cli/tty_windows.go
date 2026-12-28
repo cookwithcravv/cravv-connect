@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 
@@ -34,6 +35,16 @@ func openTTY() (in, out *os.File, err error) {
 		return nil, nil, ErrNoTerminal
 	}
 	return in, out, nil
+}
+
+// openConsole opens the console for writing, when a person is likely to see it.
+func openConsole() (io.WriteCloser, error) {
+	in, out, err := openTTY()
+	if err != nil {
+		return nil, err
+	}
+	in.Close()
+	return out, nil
 }
 
 // hiddenConsole reports whether nobody is likely to see this process's

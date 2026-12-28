@@ -88,3 +88,13 @@ func (s *Session) ListenerCommand(wakeFile string) (command string, ok bool) {
 	}
 	return prog + " listen --wake-file " + file, true
 }
+
+// NoListener reports whether this chat gets no listener command. A wake
+// file's own name never matters: it is plain letters and digits.
+func (s *Session) NoListener() bool {
+	if s.wakeDir == "" {
+		return false // the token goes to the listener's stdin
+	}
+	_, ok := s.ListenerCommand(filepath.Join(s.wakeDir, "wake-0"))
+	return !ok
+}
