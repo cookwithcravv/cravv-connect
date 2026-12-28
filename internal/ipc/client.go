@@ -37,7 +37,7 @@ func Dial(socketPath string) (*Client, error) {
 func DialContext(ctx context.Context, socketPath string) (*Client, error) {
 	conn, err := dial(ctx, socketPath)
 	if err != nil {
-		if errors.Is(err, errForeignPipe) || errors.Is(err, ErrNoAnswer) {
+		if errors.Is(err, ErrForeignPipe) || errors.Is(err, ErrNoAnswer) {
 			return nil, err
 		}
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
@@ -73,6 +73,10 @@ func (c *Client) readLoop() {
 
 // Done is closed when the connection ends.
 func (c *Client) Done() <-chan struct{} { return c.done }
+
+// ServerPID returns the daemon's process. ok is false where the connection
+// does not tell, which is everywhere but on Windows.
+func (c *Client) ServerPID() (pid int, ok bool) { return serverPID(c.conn) }
 
 // Close closes the connection. The daemon then ends this connection's session.
 func (c *Client) Close() error { return c.conn.Close() }

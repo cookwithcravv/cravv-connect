@@ -14,6 +14,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/present"
 )
 
 // assets holds the templates and static files; no build step, no external
@@ -127,8 +128,12 @@ func message(err error) string {
 	case ipc.IsKind(err, ipc.KindHelloUnavailable):
 		return "Windows Hello is not available. Use your login password."
 	case ipc.IsKind(err, ipc.KindHelloTooLong):
-		return "Windows Hello cannot show all of this exactly as it is, so approving it needs your Windows password. " +
-			"The Approvals page shows a task in full. With only a PIN you cannot approve it on this PC yet."
+		var refused *helloRefused
+		method := ""
+		if errors.As(err, &refused) {
+			method = refused.method
+		}
+		return present.HelloTooLong(method, "The Approvals page")
 	case errors.Is(err, errFlowEnded):
 		return "This pairing ended. Start again on the Devices page."
 	}

@@ -616,6 +616,42 @@ func TestInstallPs1UnknownDaemonStatus(t *testing.T) {
 	})
 }
 
+// A daemon that refuses this window (it runs with other rights) is running for
+// sure, so nothing is replaced, whichever command finds out.
+func TestInstallPs1DaemonWithOtherRights(t *testing.T) {
+	r := newFakeRelease(t, "v1.2.3", "v1.2.3", "v1.0.0")
+	eachPowerShell(t, func(t *testing.T, shell string) {
+		for _, c := range []struct {
+			name  string
+			state []string
+			want  []string
+		}{
+			{"status", []string{"running", "refuse-status"}, []string{"v1.0.0 daemon status"}},
+			{"stop", []string{"running", "refuse-stop"}, []string{"v1.0.0 daemon status", "v1.0.0 daemon stop"}},
+			{"stop after an unclear status", []string{"running", "mute", "refuse-stop"}, []string{"v1.0.0 daemon status", "v1.0.0 daemon stop"}},
+		} {
+			p := newPC(t, shell, r)
+			p.mustInstall("CRAVV_VERSION=v1.0.0")
+			for _, file := range c.state {
+				p.setDaemon(file, "")
+			}
+			before := p.files()
+			res := p.install()
+			if res.code == 0 {
+				t.Errorf("%s: the update went on\n%s", c.name, res.stdout)
+			}
+			wantText(t, res.stderr, "runs with other rights than this window, so nothing was replaced", "normal PowerShell window")
+			if got := p.calls(); !slices.Equal(got, c.want) {
+				t.Errorf("%s: asked %q, want %q", c.name, got, c.want)
+			}
+			p.wantPrograms("v1.0.0")
+			if after := p.files(); !slices.Equal(after, before) {
+				t.Errorf("%s: files %q, want %q", c.name, after, before)
+			}
+		}
+	})
+}
+
 // Staged files can disappear before they are moved in (antivirus). The
 // previous programs stay, whether none or some were already replaced.
 func TestInstallPs1StagedFilesVanish(t *testing.T) {

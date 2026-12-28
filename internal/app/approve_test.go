@@ -31,18 +31,19 @@ type yesAsker struct {
 	mu     sync.Mutex
 	texts  []string
 	during func(context.Context) // runs while the prompt is open
+	err    error                 // the answer
 }
 
 func (*yesAsker) Available() bool { return true }
 func (y *yesAsker) Ask(ctx context.Context, text string) error {
 	y.mu.Lock()
 	y.texts = append(y.texts, text)
-	during := y.during
+	during, answer := y.during, y.err
 	y.mu.Unlock()
 	if during != nil {
 		during(ctx)
 	}
-	return nil
+	return answer
 }
 func (y *yesAsker) last() string {
 	y.mu.Lock()
@@ -73,6 +74,11 @@ type approveEnv struct {
 // newApproveEnv is a real daemon with two paired machines, links and held
 // tasks from gpu-box, put in the store before it starts.
 func newApproveEnv(t *testing.T) *approveEnv {
+	t.Helper()
+	return newApproveEnvAt(t, core.SystemClock{})
+}
+
+func newApproveEnvAt(t *testing.T, clock core.Clock) *approveEnv {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "appok")
 	if err != nil {
@@ -129,12 +135,12 @@ func newApproveEnv(t *testing.T) *approveEnv {
 	db.Close()
 
 	e.d, err = daemon.New(daemon.Options{
-		Paths: paths, Config: config.Config{DeviceName: "test-pc"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester", Hello: e.ask,
+		Paths: paths, Config: config.Config{DeviceName: "test-pc"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester", Hello: e.ask, Clock: clock,
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore { return daemon.SettingsIdentityStore{Settings: s} },
 	})
 	must(err)
 	t.Cleanup(func() { e.d.Close() })
-	srv := api.NewServer(Ports(e.d), core.SystemClock{}, nil)
+	srv := api.NewServer(Ports(e.d), clock, nil)
 	api.RegisterUI(srv, UIPorts(e.d, nil))
 	sctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

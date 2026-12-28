@@ -118,8 +118,15 @@ func (r *RunKey) CanInstall(bin string) error {
 }
 
 // Install writes the entry for the launcher beside bin. It does not start the
-// daemon: the caller first stops one that runs already.
+// daemon: the caller first stops one that runs already. Outside a desktop
+// session it refuses for a CRAVV_HOME, which is often a temporary folder: with
+// an entry its daemon could no longer start there, and the entry would stay.
 func (r *RunKey) Install(_ context.Context, bin string) error {
+	if r.OwnHome {
+		if err := r.checkDesktop(); err != nil {
+			return err
+		}
+	}
 	cmd, err := r.newEntry(bin)
 	if err != nil {
 		return err

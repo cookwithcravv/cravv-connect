@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net"
 	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -182,8 +181,8 @@ func TestPipeRefusesForeignOwner(t *testing.T) {
 		got <- read{n, err}
 	}()
 	pretendToBe(t, otherSID(t))
-	if _, err := Dial(path); !errors.Is(err, errForeignPipe) || errors.Is(err, ErrDaemonNotRunning) {
-		t.Fatalf("Dial = %v, want errForeignPipe", err)
+	if _, err := Dial(path); !errors.Is(err, ErrForeignPipe) || errors.Is(err, ErrDaemonNotRunning) {
+		t.Fatalf("Dial = %v, want ErrForeignPipe", err)
 	}
 	// The client may be gone before Accept noticed it, and Accept then waits
 	// for the next one. Closing the listener ends that wait, but not a read on
@@ -209,11 +208,11 @@ func TestPipeRefusesForeignName(t *testing.T) {
 	}
 	defer ln.Close()
 	go ln.Accept()
-	if _, err := Dial(path); !errors.Is(err, errForeignPipe) || !strings.Contains(err.Error(), "sandbox") {
-		t.Fatalf("Dial = %v, want errForeignPipe that names both reasons", err)
+	if _, err := Dial(path); !errors.Is(err, ErrNoAccess) || !errors.Is(err, ErrForeignPipe) {
+		t.Fatalf("Dial = %v, want ErrNoAccess", err)
 	}
-	if _, err := Listen(path); !errors.Is(err, errForeignPipe) {
-		t.Fatalf("Listen = %v, want errForeignPipe", err)
+	if _, err := Listen(path); !errors.Is(err, ErrForeignPipe) {
+		t.Fatalf("Listen = %v, want ErrForeignPipe", err)
 	}
 	if Reachable(path) {
 		t.Fatal("another user's pipe counts as our daemon")
@@ -236,6 +235,19 @@ func TestPipePeerPID(t *testing.T) {
 	}
 	if err := verifyPeer(a); err == nil {
 		t.Fatal("a connection without a process was accepted")
+	}
+}
+
+// A client knows the daemon's process, so it can wait for its end.
+func TestPipeServerPID(t *testing.T) {
+	s := NewServer(Options{})
+	c, err := Dial(startServer(t, s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if pid, ok := c.ServerPID(); !ok || pid != os.Getpid() {
+		t.Fatalf("ServerPID = %d, %v; want %d", pid, ok, os.Getpid())
 	}
 }
 

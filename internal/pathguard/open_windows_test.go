@@ -302,6 +302,22 @@ func TestRealPathAsksForDriveTypeFirst(t *testing.T) {
 	}
 }
 
+// A project on a network share or a mapped drive is refused with the reason,
+// and no server is contacted.
+func TestOutboundNamesANetworkProject(t *testing.T) {
+	orig := driveType
+	t.Cleanup(func() { driveType = orig })
+	driveType = func(string) uint32 { return windows.DRIVE_REMOTE }
+	proj := t.TempDir()
+	writeFile(t, proj, "a.txt")
+	for dir, want := range map[string]string{proj: "is on a network drive", `\\server.invalid\share\proj`: "is a network or device path"} {
+		_, _, err := NewOutbound(nil).Check(dir, "a.txt")
+		if !errors.Is(err, core.ErrPathRefused) || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "local drive of this PC") {
+			t.Errorf("Check in %s = %v, want %q", dir, err, want)
+		}
+	}
+}
+
 func TestRealPathMissingDrive(t *testing.T) {
 	for c := 'Z'; c >= 'D'; c-- {
 		root := string(c) + `:\`

@@ -291,3 +291,15 @@ func TestReviewOnWindowsAppliesAnswersFirst(t *testing.T) {
 		})
 	}
 }
+
+// The daemon puts items the person cancelled last. Prompts keep that order.
+func TestReviewOnWindowsKeepsTheOrder(t *testing.T) {
+	for _, proto := range reviewProtos {
+		d := newHelloDaemon(t, "windows", nil, taskItem, autoItem, askItem)
+		cs, _ := connectWith(t, d.daemonFake, "claude-code", Options{}, (&human{answer: answering("decline", nil)}).opts(), proto)
+		callTool(t, cs, "review_pending", nil)
+		if got := d.prompts(); !slices.Equal(got, []string{"task-T1", "link-4", "link-3"}) {
+			t.Errorf("%s: prompts %v", proto, got)
+		}
+	}
+}

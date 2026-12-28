@@ -291,17 +291,22 @@ given and not used.
   next to each other, a quotation mark other than `"`, `'`, the backtick and
   `’`, or U+FE0F more than once or after anything but a symbol. A folder path
   stands in quotes and may have no quotation mark but a `'` inside a word
-  (`O'Brien`). The names of a task's files follow the same rule, and may not
-  have a colon, or a full stop before a space, as our sentences do. When one
+  (`O'Brien`). The names of a task's files follow the same rule. They stand
+  before the text, so they may only have letters of any script, digits, spaces
+  and usual ASCII punctuation, but no colon and no full stop before a space.
+  When one
   cannot be shown, or they do not fit, the prompt says how many files there
   are and that they are not shown.
 - A task refused this way needs the password. A person who only knows their
   PIN cannot approve it on that PC.
 - **Limits.** One prompt at a time (`hello_busy`), open for at most 2
-  minutes. After 3 prompts in a row that were not approved, `hello_blocked`
-  for 15 minutes. Closing the connection withdraws its prompt. That does not
+  minutes. Prompts with a number and prompts for a chat (`review.hello`) are
+  counted separately, so nothing a chat or a paired machine does blocks the
+  first kind. After 3 of one kind in a row that were not approved, that kind
+  gets `hello_blocked` for 15 minutes. Closing the connection withdraws its prompt. That does not
   count as one of the 3, but the next prompt waits 5 seconds (`hello_busy`),
-  and 5 such prompts within 15 minutes block Hello for 15 minutes too. The
+  which holds for both kinds, and 5 such prompts within 15 minutes block their
+  kind for 15 minutes too. The
   limits survive a daemon restart, and a prompt that a restart cut off counts
   as withdrawn. How each prompt ended is written to the audit log
   (`hello_prompt`), without its text, and refused ones at most once a minute
@@ -501,7 +506,8 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
   `timeout_s` passes (0 or less is 50 seconds, at most 600). It returns
   `{"items": []}` on timeout.
 - **`review.list`** is the session's pending decisions: link requests to it
-  and its tasks awaiting approval. At most 6 calls a minute per session
+  and its tasks awaiting approval. Items that the person did not approve in a
+  Windows Hello prompt come last. At most 6 calls a minute per session
   (`rate_limited`).
 - **`review.decide`** applies the human's answer at the chat tier. Without
   `code` it is an answer from the human's elicitation form; with `code`,

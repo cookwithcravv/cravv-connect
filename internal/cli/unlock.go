@@ -8,6 +8,7 @@ import (
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/present"
 )
 
 const passwordPrompt = "Login password for this machine: "
@@ -56,14 +57,13 @@ func gated(ctx context.Context, env *Env, c Caller, method string, params, resul
 }
 
 // passwordInstead has the kinds of error after which the password is the way
-// on, with what the person is told. Any other error is about the call itself.
+// on, with what the person is told. What to say about hello_too_long depends
+// on the call (present.HelloTooLong). Any other error is about the call itself.
 var passwordInstead = map[string]string{
 	ipc.KindHelloUnavailable: "", // usual on a PC without a PIN
 	ipc.KindHelloCancelled:   "The Windows Hello prompt was not approved. Use your password instead.",
 	ipc.KindHelloBlocked:     "Too many Windows Hello prompts were not approved, so there are none for up to 15 minutes. Use your password instead.",
 	ipc.KindHelloBusy:        "Another Windows Hello prompt is open or was just closed. If a Windows Hello prompt is open now, cancel it. It is not yours. Use your password instead.",
-	ipc.KindHelloTooLong: "Windows Hello cannot show all of this exactly as it is, so approving it needs your Windows password. " +
-		"cravv-connect approvals shows a task in full. With only a PIN you cannot approve it on this PC yet.",
 }
 
 // askHello asks for one approval of exactly this call with Windows Hello. It
@@ -100,6 +100,10 @@ func askHello(ctx context.Context, env *Env, c Caller, method string, params any
 	}
 	if err == nil {
 		return true, nil
+	}
+	if ipc.IsKind(err, ipc.KindHelloTooLong) {
+		fmt.Fprintln(con, present.HelloTooLong(method, "cravv-connect approvals"))
+		return false, nil
 	}
 	for kind, why := range passwordInstead {
 		if ipc.IsKind(err, kind) {

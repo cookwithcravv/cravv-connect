@@ -139,7 +139,7 @@ func TestPasswordWhenHelloDoesNotWork(t *testing.T) {
 		{"blocked", approve.ErrBlocked, nil, "Too many Windows Hello prompts were not approved, so there are none for up to 15 minutes. Use your password instead.\n"},
 		{"busy", hello.ErrBusy, nil, "Another Windows Hello prompt is open or was just closed. If a Windows Hello prompt is open now, cancel it. It is not yours. Use your password instead.\n"},
 		{"too long", approve.ErrTooLong, nil, "Windows Hello cannot show all of this exactly as it is, so approving it needs your Windows password. " +
-			"cravv-connect approvals shows a task in full. With only a PIN you cannot approve it on this PC yet.\n"},
+			"With only a PIN you cannot approve it on this PC yet.\n"},
 		{"cancelled", nil, hello.ErrCancelled, number + "The Windows Hello prompt was not approved. Use your password instead.\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -251,5 +251,27 @@ func TestPromptIsWithdrawnWhenTheNumberCannotBeShown(t *testing.T) {
 	want := []string{ipc.MethodApprovalStart, ipc.MethodApprovalCancel, ipc.MethodAuthUnlock, ipc.MethodResume}
 	if got := fd.methods(); !slices.Equal(got, want) || fd.params(ipc.MethodApprovalCancel) != `{"id":"A1"}` {
 		t.Fatalf("calls %v", got)
+	}
+}
+
+// What to do about it depends on what does not fit.
+func TestTooLongSaysWhatDoesNotFit(t *testing.T) {
+	for _, tc := range []struct {
+		method string
+		args   []string
+		want   string
+	}{
+		{ipc.MethodAllowPathAdd, []string{"allow-path", abs("/x")}, "Windows Hello cannot show the path of this folder exactly as it is, so allowing it needs your Windows password. " +
+			"With only a PIN, use a folder with a shorter path or without unusual characters.\n"},
+		{ipc.MethodApprovalsDecide, []string{"approve", "T1"}, "Windows Hello cannot show all of this task exactly as it is, so approving it needs your Windows password. " +
+			"cravv-connect approvals shows it in full. With only a PIN you cannot approve it on this PC yet.\n"},
+	} {
+		fd := newFakeDaemon(t)
+		fd.withHello(approve.ErrNotExact, nil)
+		fd.reply(tc.method, ipc.GateUnlock, nil)
+		fd.start()
+		if r := fd.run(&fakePrompter{passwords: []string{"pw"}}, tc.args...); fd.console.String() != tc.want {
+			t.Errorf("%s: %d %q", tc.method, r.code, fd.console.String())
+		}
 	}
 }

@@ -172,6 +172,11 @@ func TestTextAtTheEndIsShownExactly(t *testing.T) {
 		"opening curly mark":         "\u2018a",
 		"a mark beside a curly one":  "a\u2019' b",
 		"a sign for a line break":    "echo hi # then \u23ce rm -rf /",
+		"sign 2936":                  "a \u2936 b",
+		"sign 21a9":                  "a \u21a9 b",
+		"sign 2ba0":                  "a \u2ba0 b",
+		"sign 240d":                  "a \u240d b",
+		"sign 240a":                  "a \u240a b",
 		"another such sign":          "a \u21b5 b",
 		"space before a line break":  "rm -rf a\\ \n/",
 		"space after a line break":   "a\n b",
@@ -337,5 +342,23 @@ func TestApprovalIsForTheExactTask(t *testing.T) {
 	}
 	if err := c.Call(ctx, ipc.MethodApprovalsDecide, p, nil); !ipc.IsKind(err, ipc.KindApprovalChanged) {
 		t.Fatalf("a changed task: %v", err)
+	}
+}
+
+// File names stand before the text of the task, so they get no signs that
+// could pass for a sentence of ours.
+func TestFileNamesInPrompts(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"a.txt": true, "report (final), v2 [x]_1+2=3 & more.tar.gz": true, "O'Brien.txt": true, "50%~#@!$;^{}.txt": true,
+		"Zażółć.txt": true, "e\u0301te\u0301.txt": true, "測試.txt": true, "データ.txt": true, "佐々木.txt": true, "отчёт.txt": true, "हिन्दी.txt": true, "ภาษาๆ.txt": true,
+		"a:b": false, "a. b": false, `a"b`: false, "a`b": false, "a/b": false, `a\\b`: false, "a?b": false, "a*b": false, "a|b": false, "a<b>": false,
+		"a\u2019b": false, "a\u2026b": false, "a\u3002b": false, "a\u23ceb": false, "\u26a0\ufe0f.txt": false, "\U0001f600.txt": false,
+		"a\uff1ab": false, "a\u02d0b": false, "a\ua789b": false, "a\ua4fdb": false, "a\ua4f8b": false, "a\u0903b": false, "a\u2014b": false,
+		"\u05d0.txt": false, "a  b": false, "a\u00a0b": false, "a\tb": false, "\u0301a": false, "": false,
+	} {
+		list, got := fileList([]core.FileRef{{Name: name, Size: 1}})
+		if got != ok || ok && list != `"`+name+`" (1 bytes)` {
+			t.Errorf("%q: %v, %s", name, got, list)
+		}
 	}
 }

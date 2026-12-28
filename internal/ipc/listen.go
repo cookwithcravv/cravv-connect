@@ -19,11 +19,25 @@ var errNoPeerProcess = errors.New("not a socket or named pipe")
 // hangs. It happens only on Windows; a unix socket queues the client.
 var ErrNoAnswer = errors.New("cravv-connect's local connection exists, but nothing answers on it")
 
-// errForeignPipe is returned when a program of another user holds the
-// daemon's pipe name. It happens only on Windows, where anyone can create a
-// pipe under any free name.
-var errForeignPipe = errors.New("another user's program holds the name of cravv-connect's local connection; " +
+// ErrForeignPipe is returned by Dial and Listen when a program of another user
+// holds the daemon's pipe name. It happens only on Windows, where anyone can
+// create a pipe under any free name.
+var ErrForeignPipe = errors.New("another user's program holds the name of cravv-connect's local connection; " +
 	"nothing was sent to it")
+
+// ErrNoAccess is returned when Windows does not let this process open the pipe.
+// It counts as ErrForeignPipe, since a user's normal programs may open the
+// user's own pipes. But a sandbox can take that right from one of them.
+var ErrNoAccess error = noAccess{}
+
+type noAccess struct{}
+
+func (noAccess) Error() string {
+	return "Windows does not let this program use cravv-connect's local connection: " +
+		"the connection belongs to another user, or this program runs in a sandbox"
+}
+
+func (noAccess) Unwrap() error { return ErrForeignPipe }
 
 // ErrOtherRights is returned by Call when this process has administrator
 // rights and the daemon does not, and the daemon closed the connection without

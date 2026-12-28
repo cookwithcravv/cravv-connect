@@ -82,6 +82,10 @@ func runSetup(ctx context.Context, env *Env, o setupOptions) error {
 	if err != nil {
 		return err
 	}
+	// A daemon that refuses this window cannot be set up from it.
+	if _, err := daemonAnswers(ctx, env, nil); err != nil {
+		return err
+	}
 	s := &setup{ctx: ctx, env: env, sys: env.setupSystem(), o: o, w: env.Stdout, paths: paths}
 	var jc *joincode.Code
 	if o.join != "" {

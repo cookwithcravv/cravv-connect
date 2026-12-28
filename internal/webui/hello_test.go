@@ -313,10 +313,23 @@ func TestHelloMessages(t *testing.T) {
 	if got := message(&ipc.RemoteError{Kind: ipc.KindHelloBusy}); !strings.Contains(got, notYours) {
 		t.Errorf("busy: %q", got)
 	}
-	got := message(&ipc.RemoteError{Kind: ipc.KindHelloTooLong})
-	for _, want := range []string{"needs your Windows password", "The Approvals page shows a task in full", "With only a PIN you cannot approve it on this PC yet."} {
-		if !strings.Contains(got, want) {
-			t.Errorf("%q does not say %q", got, want)
+	for method, want := range map[string]string{
+		ipc.MethodApprovalsDecide: "The Approvals page shows it in full. With only a PIN you cannot approve it on this PC yet.",
+		ipc.MethodAllowPathAdd:    "the path of this folder",
+		ipc.MethodLinkConnectAs:   "your note",
+		ipc.MethodPairStart:       "With only a PIN you cannot approve it on this PC yet.",
+	} {
+		// The way an action's error comes to the page.
+		h := &helloConn{Caller: refusing{&ipc.RemoteError{Kind: ipc.KindHelloTooLong}}, rq: &Request{}}
+		got := message(h.Call(context.Background(), method, nil, nil))
+		if !strings.Contains(got, want) || !strings.Contains(got, "Windows password") || method != ipc.MethodApprovalsDecide && strings.Contains(got, "Approvals page") {
+			t.Errorf("%s: %q", method, got)
 		}
 	}
 }
+
+// refusing is a daemon connection on which every call fails.
+type refusing struct{ err error }
+
+func (r refusing) Call(context.Context, string, any, any) error { return r.err }
+func (refusing) Close() error                                   { return nil }

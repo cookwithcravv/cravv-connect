@@ -68,7 +68,7 @@ func listen(path string) (net.Listener, error) {
 	}
 }
 
-// whoHolds returns ErrAlreadyRunning, ErrNoAnswer or errForeignPipe when
+// whoHolds returns ErrAlreadyRunning, ErrNoAnswer or ErrForeignPipe when
 // someone holds path, and nil when nobody does.
 func whoHolds(path string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -78,7 +78,7 @@ func whoHolds(path string) error {
 	case err == nil:
 		c.Close()
 		return ErrAlreadyRunning
-	case errors.Is(err, errForeignPipe), errors.Is(err, ErrNoAnswer):
+	case errors.Is(err, ErrForeignPipe), errors.Is(err, ErrNoAnswer):
 		return err
 	}
 	return nil
@@ -102,7 +102,7 @@ func dial(ctx context.Context, path string) (net.Conn, error) {
 	c, err := winio.DialPipeContext(ctx, path)
 	switch {
 	case errors.Is(err, windows.ERROR_ACCESS_DENIED):
-		return nil, errPipeDenied{}
+		return nil, ErrNoAccess
 	case errors.Is(err, context.DeadlineExceeded): // it exists, but every instance is busy
 		return nil, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
@@ -115,18 +115,6 @@ func dial(ctx context.Context, path string) (net.Conn, error) {
 	}
 	return &clientPipe{Conn: c, path: path, moreRights: moreRightsThanServer(c)}, nil
 }
-
-// errPipeDenied: this process may not open the pipe. It counts as another
-// user's, since a user's normal programs may open the user's own pipes. But a
-// sandbox can take that right from a program of the same user.
-type errPipeDenied struct{}
-
-func (errPipeDenied) Error() string {
-	return "Windows does not let this program use cravv-connect's local connection: " +
-		"the connection belongs to another user, or this program runs in a sandbox"
-}
-
-func (errPipeDenied) Unwrap() error { return errForeignPipe }
 
 func checkPipeOwner(c net.Conn, want *windows.SID) error {
 	h, ok := pipeHandle(c)
@@ -142,7 +130,7 @@ func checkPipeOwner(c net.Conn, want *windows.SID) error {
 		return fmt.Errorf("ipc: read the pipe's owner: %w", err)
 	}
 	if owner == nil || !owner.Equals(want) {
-		return errForeignPipe
+		return ErrForeignPipe
 	}
 	return nil
 }
@@ -172,15 +160,11 @@ func moreRightsThanServer(c net.Conn) bool {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return false
 	}
-	h, ok := pipeHandle(c)
+	pid, ok := serverPID(c)
 	if !ok {
 		return false
 	}
-	var pid uint32
-	if err := windows.GetNamedPipeServerProcessId(h, &pid); err != nil {
-		return false
-	}
-	t, err := processToken(pid)
+	t, err := processToken(uint32(pid))
 	if err != nil {
 		return false
 	}
@@ -205,6 +189,19 @@ func pipeHandle(c net.Conn) (windows.Handle, bool) {
 		return 0, false
 	}
 	return windows.Handle(f.Fd()), true
+}
+
+// serverPID returns the PID of the process that listens on the pipe.
+func serverPID(c net.Conn) (int, bool) {
+	h, ok := pipeHandle(c)
+	if !ok {
+		return 0, false
+	}
+	var pid uint32
+	if err := windows.GetNamedPipeServerProcessId(h, &pid); err != nil {
+		return 0, false
+	}
+	return int(pid), true
 }
 
 // peerPID returns the PID of the process that opened the pipe.

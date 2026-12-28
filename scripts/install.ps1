@@ -246,6 +246,7 @@ public static extern uint GetLongPathNameW(string path, System.Text.StringBuilde
                 try { $from.CopyTo($to) } finally { $to.Dispose(); $from.Dispose() }
             }
 
+            $status = $null
             if ($upgrade) {
                 try {
                     $status = Invoke-Daemon $main 'status'
@@ -255,6 +256,12 @@ public static extern uint GetLongPathNameW(string path, System.Text.StringBuilde
                     $statusUnknown = $true
                 }
             }
+            # What cravv-connect says when a daemon runs but refuses this window
+            # (install_ps1_test.go compares the words). That daemon would keep the
+            # old program, and here it can be neither stopped nor started.
+            $refusal = 'the daemon is running with other rights'
+            $refused = 'the daemon runs with other rights than this window, so nothing was replaced. Run the update in a normal PowerShell window, not as administrator (or in the kind of window that started the daemon)'
+            if ($statusUnknown -and $status -and $status.Text.Contains($refusal)) { Die $refused }
             if (-not $canStart -and ($wasRunning -or $statusUnknown)) {
                 $state = 'the daemon is running'
                 if ($statusUnknown) { $state = 'the daemon may be running' }
@@ -265,16 +272,22 @@ public static extern uint GetLongPathNameW(string path, System.Text.StringBuilde
             if ($wasRunning) {
                 Say 'Stopping the daemon...'
                 $stop = Invoke-Daemon $main 'stop'
+                if ($stop.Code -ne 0 -and $stop.Text.Contains($refusal)) {
+                    $wasRunning = $false
+                    Die $refused
+                }
                 if ($stop.Code -ne 0) { Die "the daemon did not stop, so nothing was replaced: $($stop.Text)" }
             } elseif ($statusUnknown) {
                 # A failed status is no proof that no daemon runs: stop tells. If
                 # that fails too, the update goes on, since it may be the repair,
                 # and the person is told below.
+                $stop = $null
                 try {
                     $stop = Invoke-Daemon $main 'stop'
                     $wasRunning = $stop.Code -eq 0 -and $stop.Text -match '(?m)^Daemon stopped'
                     $statusUnknown = $stop.Code -ne 0
                 } catch { }
+                if ($statusUnknown -and $stop -and $stop.Text.Contains($refusal)) { Die $refused }
             }
 
             # Windows locks a running program but lets it be renamed: the old file

@@ -80,6 +80,7 @@ type reviewer struct {
 // review_pending again with the answers and this round's request state.
 type reviewRound struct {
 	items   map[string]ipc.ReviewItemView
+	order   []string // the items as the daemon listed them
 	expires time.Time
 }
 
@@ -178,6 +179,7 @@ func (r *reviewer) requestForms(ctx context.Context) (*mcp.CallToolResult, strin
 			continue
 		}
 		round.items[it.Item] = it
+		round.order = append(round.order, it.Item)
 		requests[it.Item] = formParams(it)
 	}
 	if len(requests) == 0 {
@@ -211,7 +213,11 @@ func (r *reviewer) answered(ctx context.Context, state string, responses mcp.Inp
 		return "Those forms expired or were already answered; call review_pending again.", nil
 	}
 	out := report{r: r}
-	for _, item := range slices.Sorted(maps.Keys(round.items)) {
+	order := slices.Sorted(maps.Keys(round.items))
+	if r.goos == "windows" { // prompts stop at the first no, so their order matters
+		order = round.order
+	}
+	for _, item := range order {
 		it := round.items[item]
 		ans, real := realAnswer(it, responses[item])
 		if real {
@@ -520,7 +526,7 @@ func (r *reviewer) hello(ctx context.Context, it ipc.ReviewItemView) (line strin
 		}
 	case ipc.IsKind(err, ipc.KindHelloBlocked):
 		stop = true
-		why = "too many Windows Hello prompts were not approved, so there are none for up to 15 minutes. Until then the human decides with their password: " + passwordPath(it) + "."
+		why = "too many Windows Hello prompts for chats were not approved, so chats get none for up to 15 minutes. Until then the human decides elsewhere: " + passwordPath(it) + "."
 	case ipc.IsKind(err, ipc.KindHelloUnavailable):
 		why = "no answer from a form, and Windows Hello is not available on this machine. The human decides with their password: " + passwordPath(it) + "."
 	default:

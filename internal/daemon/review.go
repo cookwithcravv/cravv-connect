@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,6 +75,9 @@ type ReviewService struct {
 
 	mu    sync.Mutex
 	hello map[string]helloTurn // by session
+	// cancelled is when the person last did not approve an item in a Windows
+	// Hello prompt, by session and item.
+	cancelled map[string]map[string]time.Time
 }
 
 // helloTurn is a session's open Windows Hello prompt, or its last one that
@@ -88,10 +92,11 @@ func NewReviewService(d ReviewDeps) *ReviewService {
 	if d.RateLimit == nil {
 		d.RateLimit = NewRateLimiter(d.Clock, ReviewPerMinute, time.Minute)
 	}
-	return &ReviewService{d: d, hello: map[string]helloTurn{}}
+	return &ReviewService{d: d, hello: map[string]helloTurn{}, cancelled: map[string]map[string]time.Time{}}
 }
 
-// Pending lists the session's pending decisions, oldest first. Each call
+// Pending lists the session's pending decisions, oldest first; those that the
+// person did not approve in a Windows Hello prompt come last. Each call
 // counts toward ReviewPerMinute for the session.
 func (s *ReviewService) Pending(ctx context.Context, session string) ([]ReviewItem, error) {
 	if !s.d.RateLimit.Allow(session) {
@@ -124,7 +129,34 @@ func (s *ReviewService) pending(ctx context.Context, session string) ([]ReviewIt
 		task := t
 		out = append(out, ReviewItem{ID: reviewTaskPrefix + t.ID, Link: l, Alias: s.alias(ctx, t.Peer), Task: &task})
 	}
+	s.cancelledLast(session, out)
 	return out, nil
+}
+
+// cancelledLast moves the items that the person did not approve to the end,
+// the one asked about longest ago first, and forgets those that are gone. A
+// chat shows one prompt after the other and stops at the first no: an item
+// that nobody wants would keep the others from ever being asked about.
+func (s *ReviewService) cancelledLast(session string, items []ReviewItem) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := s.cancelled[session]
+	if len(at) == 0 {
+		return
+	}
+	left := map[string]time.Time{}
+	for _, it := range items {
+		if t, ok := at[it.ID]; ok {
+			left[it.ID] = t
+		}
+	}
+	if len(left) == 0 {
+		delete(s.cancelled, session)
+		return
+	}
+	s.cancelled[session] = left
+	// The zero time, for the others, is before every other.
+	slices.SortStableFunc(items, func(a, b ReviewItem) int { return left[a.ID].Compare(left[b.ID]) })
 }
 
 // item returns the session's pending item id; any other looks missing.
@@ -191,7 +223,7 @@ func (s *ReviewService) ask(session string, it ReviewItem, show func(ctx context
 		}()
 		err := show(watched, method, text)
 		gone := errors.Is(context.Cause(watched), ErrItemChanged)
-		s.endHello(session, errors.Is(err, hello.ErrCancelled) && watched.Err() == nil)
+		s.endHello(session, it.ID, errors.Is(err, hello.ErrCancelled) && watched.Err() == nil)
 		withdraw(nil)
 		<-watching
 		if err != nil && gone {
@@ -241,11 +273,26 @@ func (s *ReviewService) beginHello(session string) error {
 	return nil
 }
 
-func (s *ReviewService) endHello(session string, cancelled bool) {
+func (s *ReviewService) endHello(session, item string, cancelled bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if cancelled {
-		s.hello[session] = helloTurn{cancelled: s.d.Clock.Now()}
+		now := s.d.Clock.Now()
+		s.hello[session] = helloTurn{cancelled: now}
+		// Sessions that closed would stay in it. Losing an old entry only
+		// costs its item the last place.
+		maps.DeleteFunc(s.cancelled, func(_ string, at map[string]time.Time) bool {
+			for _, t := range at {
+				if now.Sub(t) < 24*time.Hour {
+					return false
+				}
+			}
+			return true
+		})
+		if s.cancelled[session] == nil {
+			s.cancelled[session] = map[string]time.Time{}
+		}
+		s.cancelled[session][item] = now
 	} else {
 		delete(s.hello, session)
 	}

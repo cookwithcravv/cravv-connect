@@ -45,3 +45,6 @@ func listen(socketPath string) (net.Listener, error) {
 	}
 	return ln, nil
 }
+
+// serverPID: only Windows needs it.
+func serverPID(net.Conn) (int, bool) { return 0, false }

@@ -47,12 +47,41 @@ func TestDaemonStopUsesShutdownAndWaitsForSocket(t *testing.T) {
 }
 
 // The daemon closes its socket and removes its pid file before its process
-// ends. Stop waits for the process, and never signals it.
+// ends. On Windows stop waits for the process, whose files are locked until
+// then, and never signals it. Without a pid file the connection names it.
 func TestDaemonStopWaitsForALingeringProcess(t *testing.T) {
+	for _, from := range []string{"pid file", "connection"} {
+		t.Run(from, func(t *testing.T) { testStopWaitsForALingeringProcess(t, from == "pid file") })
+	}
+}
+
+// callerWithPID knows the daemon's process, as a pipe on Windows does.
+type callerWithPID struct {
+	Caller
+	pid int
+}
+
+func (c callerWithPID) ServerPID() (int, bool) { return c.pid, true }
+
+func testStopWaitsForALingeringProcess(t *testing.T, hasPIDFile bool) {
 	fd := newFakeDaemon(t)
 	fd.reply(ipc.MethodStatus, ipc.GateAllowWhenKilled, ipc.StatusResult{})
 	proc := idleProcess(t)
 	pidFile := proc.recordIn(t, fd)
+	if !hasPIDFile {
+		if err := os.Remove(pidFile); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env, _, _ := fd.env(&fakePrompter{}, "")
+	dial := env.Dial
+	env.Dial = func(ctx context.Context) (Caller, error) {
+		c, err := dial(ctx)
+		if err != nil || hasPIDFile {
+			return c, err
+		}
+		return callerWithPID{c, proc.cmd.Process.Pid}, nil
+	}
 	var stop func()
 	fd.handle(ipc.MethodDaemonShutdown, ipc.GateAllowWhenKilled, func(*ipc.ConnState, json.RawMessage) (any, error) {
 		time.AfterFunc(50*time.Millisecond, func() {
@@ -63,8 +92,8 @@ func TestDaemonStopWaitsForALingeringProcess(t *testing.T) {
 		return nil, nil
 	})
 	stop = fd.startStoppable()
-	if r := fd.run(nil, "daemon", "stop"); r.code != 0 || r.stdout != "Daemon stopped.\n" {
-		t.Fatalf("%d %q %q", r.code, r.stdout, r.stderr)
+	if stopped, err := stopDaemonOn(context.Background(), env, "windows"); err != nil || !stopped {
+		t.Fatalf("stopped %v, %v", stopped, err)
 	}
 	if !processGone(proc.cmd.Process.Pid) {
 		t.Fatal("stop returned while the daemon's process still ran")

@@ -737,14 +737,16 @@ fingerprint or PIN), or with the Windows password as the backup.
   do not list a task's files either. `cravv-connect files` lists the files that
   came from each machine, but not which task they belong to. If that is not
   enough, deny the task and ask the sender.
-- **Spaces and quotation marks are simplified** in quoted text: a line break or
-  a run of spaces is shown as one space, a run of quotation marks as one
-  apostrophe. If the exact characters matter, for example in a command, read
-  the task in the web UI first.
 - **Prompts are limited**, so nobody can wear you down: one at a time, open for
-  at most 2 minutes. After 3 in a row that you did not approve, Windows Hello
-  is off for 15 minutes; the password still works. The count survives a restart
+  at most 2 minutes. After 3 in a row that you did not approve, there are
+  none for 15 minutes; the password still works. Prompts that chats ask for are
+  counted on their own: too many of them, or of requests that a paired machine
+  takes back while you are asked, only stop prompts for chats. `cravv-connect`
+  in a terminal and the web UI can still ask you. The counts survive a restart
   of the daemon, and every prompt's outcome is in the audit log.
+  While a prompt from a chat is open, the terminal and the web UI cannot show
+  theirs. Cancel it, wait a few seconds and try again. If one machine keeps
+  causing prompts, pause it.
 
 ### Approving from a chat
 
