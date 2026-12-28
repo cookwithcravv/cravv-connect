@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/install"
+	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/spf13/cobra"
 )
 
@@ -228,7 +229,7 @@ func uninstallDaemon(ctx context.Context, env *Env, goos string) error {
 		return install.ErrNoServiceManager
 	}
 	if goos == "windows" {
-		if _, err := daemonAnswers(ctx, env, nil); err != nil {
+		if _, err := daemonAnswers(ctx, env, nil); errors.Is(err, ipc.ErrOtherRights) {
 			return err // it could not be stopped, so nothing is removed either
 		}
 	}

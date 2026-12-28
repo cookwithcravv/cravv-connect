@@ -21,7 +21,20 @@ func (refusingCaller) Close() error                                 { return nil
 const otherRightsStderr = "error: the daemon is running with other rights than this window, so it refuses this command. " +
 	"Run it in a normal PowerShell window, not as administrator (or in the kind of window that started the daemon).\n"
 
-func TestDaemonWithOtherRights(t *testing.T) {
+const foreignPipeStderr = "error: another user's program on this PC holds the name of cravv-connect's local connection, " +
+	"so the daemon can be neither reached nor started. Nothing was sent to that program. " +
+	"This is not normal: restart the PC, and check it for unwanted programs if it happens again.\n"
+
+func TestDaemonThatCannotBeReached(t *testing.T) {
+	t.Run("other rights", func(t *testing.T) {
+		testUnreachable(t, func(context.Context) (Caller, error) { return refusingCaller{}, nil }, otherRightsStderr)
+	})
+	t.Run("foreign pipe", func(t *testing.T) {
+		testUnreachable(t, func(context.Context) (Caller, error) { return nil, ipc.ErrForeignPipe }, foreignPipeStderr)
+	})
+}
+
+func testUnreachable(t *testing.T, dial func(context.Context) (Caller, error), wantStderr string) {
 	windowsOnly := map[string]func(*Env) error{
 		"install":   func(env *Env) error { return installDaemon(context.Background(), env, "windows") },
 		"uninstall": func(env *Env) error { return uninstallDaemon(context.Background(), env, "windows") },
@@ -36,7 +49,7 @@ func TestDaemonWithOtherRights(t *testing.T) {
 			e.installed = true
 			var errb strings.Builder
 			env.Stderr = &errb
-			env.Dial = func(context.Context) (Caller, error) { return refusingCaller{}, nil }
+			env.Dial = dial
 			env.Setup = &fakeSystem{healthy: map[string]bool{"https://relay.example.com": true}}
 			env.Spawn = func(string, []string, string) (<-chan struct{}, error) {
 				t.Error("a second daemon was started")
@@ -53,10 +66,16 @@ func TestDaemonWithOtherRights(t *testing.T) {
 			} else if code := Main(args, env); code != 1 {
 				t.Fatalf("exit %d", code)
 			}
-			if errb.String() != otherRightsStderr || out() != "" {
-				t.Fatalf("stderr %q, stdout %q", errb.String(), out())
+			wantOut, wantEvents := "", ""
+			// Another user's program says nothing about our daemon, so the
+			// entry can still be removed.
+			if args[len(args)-1] == "uninstall" && wantStderr == foreignPipeStderr {
+				wantOut, wantEvents = "The daemon no longer starts when you sign in to Windows.\n", "uninstall"
 			}
-			e.check(t, "")
+			if got := out(); errb.String() != wantStderr || got != wantOut {
+				t.Fatalf("stderr %q, stdout %q", errb.String(), got)
+			}
+			e.check(t, wantEvents)
 			if after, _ := os.ReadFile(cfgPath); string(after) != string(before) {
 				t.Fatal("the config changed")
 			}

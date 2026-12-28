@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -186,22 +187,31 @@ func stderrTail(path string) string {
 }
 
 // daemonAnswers asks the daemon for its status, stored in st unless that is
-// nil, and reports whether it answered. The only error is ipc.ErrOtherRights:
-// a daemon runs, but it refuses this process, so it must not count as stopped.
+// nil, and reports whether it answered. The only errors are those of
+// unreachable.
 func daemonAnswers(ctx context.Context, env *Env, st *ipc.StatusResult) (bool, error) {
 	c, err := connect(ctx, env)
 	if err != nil {
-		return false, nil
+		return false, unreachable(err)
 	}
 	defer c.Close()
 	var result any
 	if st != nil {
 		result = st
 	}
-	if err = c.Call(ctx, ipc.MethodStatus, nil, result); errors.Is(err, ipc.ErrOtherRights) {
-		return false, err
+	err = c.Call(ctx, ipc.MethodStatus, nil, result)
+	return err == nil, unreachable(err)
+}
+
+// unreachable returns err if it means that this process can neither talk to a
+// daemon nor start one: the daemon runs with other rights and refuses this
+// process, or another user's program holds its name. Neither may count as "not
+// running". Any other error gives nil. Both happen only on Windows.
+func unreachable(err error) error {
+	if errors.Is(err, ipc.ErrOtherRights) || errors.Is(err, ipc.ErrForeignPipe) {
+		return err
 	}
-	return err == nil, nil
+	return nil
 }
 
 // orUnknown names a version for people: a daemon from before v2 reports none.
@@ -282,28 +292,37 @@ func stopDaemon(ctx context.Context, env *Env) error {
 // runs, so there only the connection counts. It reports whether anything was
 // stopped.
 func stopDaemonReport(ctx context.Context, env *Env) (bool, error) {
+	return stopDaemonOn(ctx, env, runtime.GOOS)
+}
+
+func stopDaemonOn(ctx context.Context, env *Env, goos string) (bool, error) {
 	paths, err := env.Paths()
 	if err != nil {
 		return false, err
 	}
 	// Read now: the daemon removes its pid file before its process ends.
 	pid, hasPID := readPID(paths.PIDFile())
-	// exited waits for the process too, not only for its socket, so a start
-	// right after never races the old daemon, and Windows lets go of its files.
-	exited := func() bool { return !hasPID || processGone(pid) }
 	if _, ok := signIn(env); !ok && env.Service != nil && env.Service.Installed() {
 		if err := env.Service.Stop(ctx); err != nil {
 			return false, err
 		}
 		if !daemonUp(ctx, env) {
-			return true, waitGone(ctx, exited)
+			// The socket is gone; wait for the process too, so a start right
+			// after never races the old daemon.
+			return true, waitGone(ctx, func() bool {
+				pid, ok := readPID(paths.PIDFile())
+				return !ok || processGone(pid)
+			})
 		}
 	}
 	// Only a daemon that answers on the socket is stopped: a pid file
 	// alone may name an unrelated process that reused the pid.
 	c, err := connect(ctx, env)
 	if err != nil {
-		return false, nil
+		return false, unreachable(err)
+	}
+	if s, ok := c.(serverPIDer); ok && !hasPID {
+		pid, hasPID = s.ServerPID()
 	}
 	err = c.Call(ctx, ipc.MethodStatus, nil, nil)
 	if err == nil {
@@ -315,7 +334,16 @@ func stopDaemonReport(ctx context.Context, env *Env) (bool, error) {
 	c.Close()
 	switch {
 	case err == nil || errors.Is(err, ipc.ErrClosed):
-		if err := waitGone(ctx, func() bool { return !ipc.Reachable(paths.Socket) && exited() }); err != nil {
+		if err := waitGone(ctx, func() bool {
+			if goos != "windows" {
+				// Not the process: in a container that does not reap, a
+				// daemon that ended keeps its pid as a zombie.
+				_, err := os.Stat(paths.Socket)
+				return errors.Is(err, os.ErrNotExist)
+			}
+			// Windows locks the program's file until the process has ended.
+			return !ipc.Reachable(paths.Socket) && (!hasPID || processGone(pid))
+		}); err != nil {
 			return false, err
 		}
 	case ipc.IsKind(err, ipc.KindBadRequest):
@@ -328,6 +356,10 @@ func stopDaemonReport(ctx context.Context, env *Env) (bool, error) {
 	}
 	return true, nil
 }
+
+// serverPIDer is a connection that knows the daemon's process (ipc.Client on
+// Windows).
+type serverPIDer interface{ ServerPID() (pid int, ok bool) }
 
 // waitGone polls gone until it reports true or stopWait passes.
 func waitGone(ctx context.Context, gone func() bool) error {
@@ -388,6 +420,9 @@ func newDaemonStatusCmd(env *Env) *cobra.Command {
 			}
 			c, err := connect(ctx, env)
 			if err != nil {
+				if err := unreachable(err); err != nil {
+					return err
+				}
 				fmt.Fprintln(env.Stdout, "Daemon is not running.")
 				warn()
 				return nil
