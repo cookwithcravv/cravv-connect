@@ -24,6 +24,7 @@ change behaviour or wire formats, and the notes say so.
 
 - The store keys tasks and files by peer and ID (a schema migration on the
   first start), since both ends of a same-machine link share their IDs.
+- Built with Go 1.26.12, which fixes standard library vulnerabilities.
 
 ### Fixed
 

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -43,8 +44,8 @@ const (
 )
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == helloChildArg {
-		helloChild()
+	if len(os.Args) == 3 && os.Args[1] == helloChildArg {
+		helloChild(os.Args[2])
 		return
 	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd())) {
@@ -69,6 +70,7 @@ Nothing happens until you press Enter. Press Ctrl+C to stop at any time.
 type results struct {
 	windows, arch, account string
 	hello, front, face     string
+	before                 string // who had the foreground before the prompt
 	password               string
 	toast, toastSeen       string
 }
@@ -80,6 +82,7 @@ func (r results) block() string {
 		"Architecture: " + r.arch,
 		"Account type: " + r.account,
 		"1. Windows Hello: " + r.hello,
+		"   In front just before the prompt: " + r.before,
 		"   Did the prompt appear in front? " + r.front,
 		"   Did your face approve it before you clicked anything? " + r.face,
 		"2. Windows password: " + r.password,
@@ -91,7 +94,7 @@ func (r results) block() string {
 }
 
 func checkHello(r *results) {
-	r.front, r.face = notAsked, notAsked
+	r.before, r.front, r.face = "unknown", notAsked, notAsked
 	fmt.Print(`
 Check 1 of 3: Windows Hello (face, fingerprint or PIN)
 After you press Enter, click into another window right away, for example your
@@ -103,7 +106,7 @@ Press Enter to start.`)
 		return
 	}
 	fmt.Println("Click into another window now...")
-	r.hello = askInBackground()
+	r.before, r.hello = askInBackground()
 	fmt.Println("Result:", r.hello)
 	if strings.HasPrefix(r.hello, unavailablePrefix) {
 		return // there was no prompt to ask about
@@ -115,37 +118,72 @@ Press Enter to start.`)
 }
 
 // askInBackground shows the prompt the way the daemon would: from a process
-// with no console and no window that the person was working in.
-func askInBackground() string {
+// with no console and no window that the person was working in. It returns
+// who had the foreground just before, and the result.
+func askInBackground() (before, result string) {
 	exe, err := os.Executable()
 	if err != nil {
-		return "could not start the background copy (" + describe(err) + ")"
+		return "unknown", "could not start the background copy (" + describe(err) + ")"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), promptDelay+promptTimeout+30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, helloChildArg)
+	// The person just pressed Enter here, so the foreground window is the one
+	// the probe runs in.
+	cmd := exec.CommandContext(ctx, exe, helloChildArg, windowID(windows.GetForegroundWindow()))
+	// No HideWindow: it would also make Windows hide the first window the
+	// copy shows, which is the one that owns the prompt.
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
 		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
 	}
 	out, err := cmd.Output()
 	if err != nil {
-		return "the background copy failed (" + describe(err) + ")"
+		return "unknown", "the background copy failed (" + describe(err) + ")"
 	}
-	return strings.TrimSpace(string(out))
+	before, result, _ = strings.Cut(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(before), result
 }
+
+// windowID identifies a window to the background copy.
+func windowID(w windows.HWND) string { return strconv.FormatUint(uint64(w), 10) }
 
 const unavailablePrefix = "not available"
 
-// helloChild is the background copy. It prints one line to the pipe that
-// askInBackground reads.
-func helloChild() {
+// helloChild is the background copy. It prints two lines to the pipe that
+// askInBackground reads: who had the foreground, and the result.
+func helloChild(probeWindow string) {
 	time.Sleep(promptDelay)
 	ctx, cancel := context.WithTimeout(context.Background(), promptTimeout)
 	defer cancel()
+	fmt.Println(foreground(probeWindow))
 	start := time.Now()
 	err := hello.New().Ask(ctx, "Test from cravv-winprobe. Approve this to finish check 1.")
 	fmt.Println(helloResult(err, time.Since(start)))
+}
+
+// foreground says who owns the window the person is working in. "The prompt
+// appeared in front" only proves something if that was another program. The
+// answer is one of a few fixed texts, never a window title.
+func foreground(probeWindow string) string {
+	w := windows.GetForegroundWindow()
+	if w == 0 {
+		return "no window"
+	}
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(w, &pid); err != nil {
+		return "unknown"
+	}
+	return foregroundOwner(pid == windows.GetCurrentProcessId(), windowID(w) == probeWindow)
+}
+
+func foregroundOwner(self, probe bool) string {
+	switch {
+	case self:
+		return "the background copy itself"
+	case probe:
+		return "the probe's own window"
+	default:
+		return "another program"
+	}
 }
 
 func helloResult(err error, took time.Duration) string {
@@ -247,11 +285,14 @@ Press Enter, then look at the corner of the screen where notifications appear.`)
 // path (C:\Users\<name>\...), and with it the user name.
 func describe(err error) string {
 	var hr winrt.HResult
+	var off winrt.NotificationsOffError
 	var errno syscall.Errno
 	var exit *exec.ExitError
 	switch {
 	case errors.As(err, &hr):
 		return hr.Error()
+	case errors.As(err, &off):
+		return off.Error()
 	case errors.As(err, &errno):
 		return fmt.Sprintf("Windows error %d", uint32(errno))
 	case errors.As(err, &exit):

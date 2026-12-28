@@ -38,6 +38,15 @@ type Toast struct {
 	Text    string
 }
 
+// NotificationsOffError is why Windows will not show a notification: a
+// NotificationSetting other than Enabled, winrt/windows.ui.notifications.h
+// (1 off for this app, 2 off for this user, 3 by group policy, 4 by manifest).
+type NotificationsOffError int32
+
+func (e NotificationsOffError) Error() string {
+	return fmt.Sprintf("notifications are turned off (NotificationSetting %d)", int32(e))
+}
+
 // AppKey is the key under HKEY_CURRENT_USER that registers appID as a sender
 // of notifications.
 func AppKey(appID string) string { return `Software\Classes\AppUserModelId\` + appID }
@@ -80,7 +89,7 @@ func (t Toast) Show() error {
 		// Windows has not seen before, which says nothing about Show.
 		var setting int32
 		if err := notifier.Call(slotNotifierSetting, uintptr(unsafe.Pointer(&setting))); err == nil && setting != 0 {
-			return fmt.Errorf("notifications are turned off (NotificationSetting %d)", setting)
+			return NotificationsOffError(setting)
 		}
 		if err := notifier.Call(slotNotifierShow, uintptr(unsafe.Pointer(toast))); err != nil {
 			return fmt.Errorf("show the notification: %w", err)

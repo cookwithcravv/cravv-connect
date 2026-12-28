@@ -45,6 +45,7 @@ const (
 	asyncStarted   = 0
 	asyncCompleted = 1
 	asyncCanceled  = 2
+	asyncError     = 3
 )
 
 // ErrAsyncCanceled is returned by AwaitInt32 when the operation was cancelled
@@ -137,7 +138,9 @@ type Object struct{ vtbl *[32]uintptr }
 
 // Call calls the method in the given vtable slot. The directive keeps
 // pointers that callers pass as uintptr(unsafe.Pointer(&x)) valid until the
-// call returns, as for windows.Proc.Call.
+// call returns, as for windows.Proc.Call. It only sees conversions written
+// directly in the argument list: one hidden in an append or a variable leaves
+// x on the stack, which can move during the call.
 //
 //go:uintptrescapes
 func (o *Object) Call(slot int, args ...uintptr) error {
@@ -175,8 +178,16 @@ func got(o *Object, err error) (*Object, error) {
 //go:uintptrescapes
 func (o *Object) CallObject(slot int, args ...uintptr) (*Object, error) {
 	var out *Object
-	err := o.Call(slot, append(args[:len(args):len(args)], uintptr(unsafe.Pointer(&out)))...)
+	err := o.callOut(slot, uintptr(unsafe.Pointer(&out)), args...)
 	return got(out, err)
+}
+
+// callOut is Call with out as the method's last parameter. It exists so that
+// CallObject can convert its pointer directly in the argument list (see Call).
+//
+//go:uintptrescapes
+func (o *Object) callOut(slot int, out uintptr, args ...uintptr) error {
+	return o.Call(slot, append(args[:len(args):len(args)], out)...)
 }
 
 // Factory returns an interface of a runtime class's activation factory,
@@ -216,7 +227,10 @@ func activate(class string) (*Object, error) {
 // message loop on a thread that has windows.
 //
 // Once ctx is done the operation is cancelled and the result is always ctx's
-// error, even if an answer arrives at the same moment.
+// error, even if an answer arrives at the same moment. It is also cancelled
+// when its state cannot be read, so that no prompt stays open. Without
+// IAsyncInfo there is nothing to cancel it with; closing the window that owns
+// the prompt is then what takes it down.
 func (o *Object) AwaitInt32(ctx context.Context, idle func()) (int32, error) {
 	info, err := o.Query(&iidAsyncInfo)
 	if err != nil {
@@ -228,18 +242,22 @@ func (o *Object) AwaitInt32(ctx context.Context, idle func()) (int32, error) {
 		err := info.Call(slotAsyncStatus, uintptr(unsafe.Pointer(&s)))
 		return s, err
 	}
+	cancel := func() {
+		_ = info.Call(slotAsyncCancel)
+		for end := time.Now().Add(cancelGrace); time.Now().Before(end); idle() {
+			if s, err := status(); err != nil || s != asyncStarted {
+				break
+			}
+		}
+	}
 	for {
 		if err := ctx.Err(); err != nil {
-			_ = info.Call(slotAsyncCancel)
-			for end := time.Now().Add(cancelGrace); time.Now().Before(end); idle() {
-				if s, err := status(); err != nil || s != asyncStarted {
-					break
-				}
-			}
+			cancel()
 			return 0, err
 		}
 		s, err := status()
 		if err != nil {
+			cancel()
 			return 0, fmt.Errorf("async status: %w", err)
 		}
 		switch s {
@@ -255,12 +273,15 @@ func (o *Object) AwaitInt32(ctx context.Context, idle func()) (int32, error) {
 			return result, nil
 		case asyncCanceled:
 			return 0, ErrAsyncCanceled
-		default:
+		case asyncError:
 			var code uint32
 			if err := info.Call(slotAsyncErrorCode, uintptr(unsafe.Pointer(&code))); err != nil {
 				return 0, fmt.Errorf("async error code: %w", err)
 			}
-			return 0, fmt.Errorf("async status %d: %w", s, HResult(code))
+			return 0, fmt.Errorf("async operation: %w", HResult(code))
+		default:
+			cancel()
+			return 0, fmt.Errorf("unknown async status %d", s)
 		}
 	}
 }
