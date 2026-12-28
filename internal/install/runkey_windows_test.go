@@ -146,9 +146,11 @@ func TestRunKeyCanStart(t *testing.T) {
 	check("no entry, no desktop", "desktop session")
 	r.OwnHome = true
 	check("no entry, no desktop, CRAVV_HOME", "")
+	r.OnDesktop = func() (bool, error) { return true, nil }
 	if err := r.Install(ctx, bin); err != nil {
 		t.Fatal(err)
 	}
+	r.OnDesktop = func() (bool, error) { return false, nil }
 	check("entry, no desktop, CRAVV_HOME", "desktop session")
 	r.OnDesktop = func() (bool, error) { return false, errors.New("no answer") }
 	check("unknown session", "no answer")
@@ -172,6 +174,28 @@ func TestRunKeyCanStart(t *testing.T) {
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Over SSH only the daemon of the normal state folder gets an entry.
+func TestRunKeyInstallWithoutADesktop(t *testing.T) {
+	ctx := context.Background()
+	r := testRunKey(t)
+	bin := programs(t, programName, launcherName)
+	r.OnDesktop = func() (bool, error) { return false, nil }
+	r.OwnHome = true
+	// First: before a missing launcher, too.
+	for _, b := range []string{bin, programs(t, programName)} {
+		if err := r.Install(ctx, b); err == nil || !strings.Contains(err.Error(), "desktop session") {
+			t.Fatalf("Install with CRAVV_HOME = %v", err)
+		}
+	}
+	if _, err := r.value(); !errors.Is(err, registry.ErrNotExist) {
+		t.Fatalf("an entry was written: %v", err)
+	}
+	r.OwnHome = false
+	if err := r.Install(ctx, bin); err != nil || !r.Installed() {
+		t.Fatalf("Install = %v, installed %v", err, r.Installed())
 	}
 }
 
