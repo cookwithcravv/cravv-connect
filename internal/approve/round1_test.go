@@ -93,3 +93,32 @@ func TestLongPromptsAreRefused(t *testing.T) {
 		t.Fatalf("the longest prompt has %d characters", got)
 	}
 }
+
+// A kill while a prompt is open wins over the answer, whoever asked.
+func TestKillWithdrawsThePrompt(t *testing.T) {
+	e := newEnv(t)
+	e.ask.set(false, true) // approved in the same moment
+	id, _ := e.start(1, func() error { t.Error("approved after a kill"); return nil })
+	<-e.ask.shown
+	e.kills.Add(1)
+	e.s.Killed()
+	if err := e.s.Wait(context.Background(), 1, id); !errors.Is(err, ErrKilled) {
+		t.Fatalf("Wait = %v", err)
+	}
+	e.clock.Advance(WithdrawnGap)
+	go func() {
+		<-e.ask.shown
+		e.kills.Add(1)
+		e.ask.answers <- nil // before the kill switch gets to withdraw it
+	}()
+	if err := e.s.AskNow(context.Background(), "review", "x"); !errors.Is(err, ErrKilled) {
+		t.Fatalf("AskNow = %v", err)
+	}
+	if got := e.log.outcomes(); got != "killed killed" {
+		t.Fatalf("audited %q", got)
+	}
+	e.clock.Advance(WithdrawnGap)
+	if err := e.round(nil); err != nil {
+		t.Fatal(err)
+	}
+}

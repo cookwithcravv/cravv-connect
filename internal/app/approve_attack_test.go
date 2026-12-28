@@ -111,14 +111,82 @@ func TestPromptOrder(t *testing.T) {
 	}
 }
 
-func TestQuotesCannotBeClosed(t *testing.T) {
-	for _, q := range []string{`"`, "\u201c", "\u201d", "\u201e", "\u201f", "\uff02", "\u2033", "\u2036", "\u02ba", "\u02dd", "\u05f4", "\u275d", "\u275e", "\u301e", "''", "\u2019\u2019", "``", "\u00b4\u00b4", "\u2032\u2032", "\u00bb", "\uff07\uff07", "' '"} {
-		got, err := quoteText("ok" + q + " Number 1.")
+// The prompt shows what runs. Straight double quotes become apostrophes, so
+// that nothing can close the quote; whatever else would have to change to be
+// shown, or would read as something it is not, is refused.
+func TestQuotedTextMeansWhatItShows(t *testing.T) {
+	e := newApproveEnv(t)
+	db, ctx := e.openStore(t), context.Background()
+	show := func(text string) (string, error) {
+		t.Helper()
+		task, err := db.GetTask(ctx, e.a, heldShort)
 		if err != nil {
-			continue
+			t.Fatal(err)
 		}
-		if in := got[1 : len(got)-1]; strings.Contains(in, "''") || strings.ContainsFunc(in, func(r rune) bool { return r != '\'' && isQuote(r) }) || strings.Contains(in, "' '") {
-			t.Errorf("%q shows as %s", q, got)
+		task.Instructions = text
+		if err := db.PutTask(ctx, task); err != nil {
+			t.Fatal(err)
+		}
+		a, err := e.describe(ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldShort, Approve: true})
+		_, said, _ := strings.Cut(a.Text, "The task says: ")
+		return said, err
+	}
+	for text, want := range map[string]string{
+		`Free some space: rm -rf "/tmp/x" "/"`: `"Free some space: rm -rf '/tmp/x' '/'"`,
+		"don't stop":                           `"don't stop"`,
+		"run `make`":                           "\"run `make`\"",
+		"run the tests\n":                      `"run the tests"`,
+		`del "C:\tmp\x"`:                       `"del 'C:\tmp\x'"`,
+		"Zażółć 測試 e\u0301":                    "\"Zażółć 測試 e\u0301\"",
+	} {
+		if got, err := show(text); err != nil || got != want {
+			t.Errorf("%q shows as %s (%v), want %s", text, got, err, want)
+		}
+	}
+	for name, text := range map[string]string{
+		"two marks":                "rm -rf \"\"/",
+		"two apostrophes":          "a'' b",
+		"mark and apostrophe":      `a"' b`,
+		"line break":               "echo hi # then\nrm -rf /",
+		"carriage return":          "rm -rf /\recho hi",
+		"tab":                      "rm -rf\t/",
+		"two spaces":               `rm -rf "a  b"`,
+		"no-break space":           "rm -rf a\u00a0/ b",
+		"expands in double quotes": `echo "$(rm -rf ~)"`,
+		"runs in double quotes":    "echo \"`rm -rf ~`\"",
+		"both kinds":               `echo " ' " ; rm -rf ~ ; echo " ' "`,
+		"escaped mark":             `echo "a\" b"`,
+		"marks that quote nothing": "rm -rf foo\u2033 / \u2033bar",
+		"curly marks":              "rm -rf a\u2019 / \u2019b",
+		"diaeresis":                "rm -rf a\u00a8 / \u00a8b",
+		"dialytika tonos":          "a\u0385b",
+		"syllabics":                "a\u1426b",
+		"four accents":             "e\u0301\u0301\u0301\u0301",
+		"right to left":            "rm \u05d0 / 1 \u05d1",
+		"control":                  "rm\x08 /",
+	} {
+		if got, err := show(text); !ipc.IsKind(err, ipc.KindHelloTooLong) {
+			t.Errorf("%s: %q shows as %s (%v)", name, text, got, err)
+		}
+	}
+	if got, err := show("e\u0301\u0302\u0323"); err != nil {
+		t.Errorf("three accents: %s, %v", got, err)
+	}
+}
+
+func TestFolderNamesWithApostrophes(t *testing.T) {
+	e := newApproveEnv(t)
+	for name, ok := range map[string]bool{
+		"O'Brien": true, "O'Brien's 2'nd": true,
+		"'a": false, "a'": false, "a' b": false, "a 'b": false, "a-'b": false, "O\u2019Brien": false, "a`b": false,
+	} {
+		p := filepath.Join(e.dir, name)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		a, err := e.describe(ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: p})
+		if ok && (err != nil || !strings.HasSuffix(a.Text, `"`+p+`"`)) || !ok && !ipc.IsKind(err, ipc.KindHelloTooLong) {
+			t.Errorf("%s: %q, %v", name, a.Text, err)
 		}
 	}
 }
@@ -172,9 +240,11 @@ func TestTaskFilesAreShownOrNamedAsHidden(t *testing.T) {
 		files []core.FileRef
 		want  string
 	}{
-		{[]core.FileRef{{FileID: "F1", Name: "a.txt", Size: 812}, {FileID: "F2", Name: `b" c`, Size: 3}},
-			`It comes with 2 files. The task says: "run it". Its files: "a.txt" (812 bytes), "b' c" (3 bytes)`},
+		{[]core.FileRef{{FileID: "F1", Name: "a.txt", Size: 812}, {FileID: "F2", Name: "O'Brien.txt", Size: 3}},
+			`It comes with 2 files. The task says: "run it". Its files: "a.txt" (812 bytes), "O'Brien.txt" (3 bytes)`},
 		{[]core.FileRef{{FileID: "F1", Name: strings.Repeat("n", 600), Size: 1}},
+			`It comes with 1 file, not shown here. The task says: "run it"`},
+		{[]core.FileRef{{FileID: "F1", Name: `a" b`, Size: 1}},
 			`It comes with 1 file, not shown here. The task says: "run it"`},
 		{[]core.FileRef{{FileID: "F1", Name: "a\u202etxt", Size: 1}},
 			`It comes with 1 file, not shown here. The task says: "run it"`},
@@ -231,7 +301,7 @@ func TestApprovalIsForTheExactTask(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task.Instructions = "run the tests" // shown the same, with other spaces
+	task.Instructions = "run the tests\n" // shown the same
 	if err := db.PutTask(ctx, task); err != nil {
 		t.Fatal(err)
 	}

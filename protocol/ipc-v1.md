@@ -245,7 +245,8 @@ given and not used.
   case and one that comes twice (`bad_request`).
 - An approval is for one connection, one method and those exact params. It is
   used once, and it never opens the 10-minute password window.
-  `approval.start` closes that window if it was open on the connection.
+  `approval.start` closes that window if it was open on the connection;
+  `pair.await` for a pairing started in it works until it would have ended.
 - When the call comes, the daemon builds the text again. If it is not the
   text the person saw (a machine was renamed, a folder now leads elsewhere),
   the call fails with `approval_changed`. The call runs with what the prompt
@@ -253,7 +254,7 @@ given and not used.
   alias, the very session that had the name.
 - **The kill switch ends approvals.** One from before a `kill` fails with
   `approval_changed`, also after a `resume`, and so do its follow-ups with
-  `auth_required`. `resume` can only be approved while the switch is on.
+  `auth_required`. A prompt that is open is withdrawn. `resume` can only be approved while the switch is on.
 - **Methods that can be approved:** `pair.start`, `join.start`,
   `pair.finalize`, `approvals.list`, `approvals.decide`, `link.decide` (to
   accept), `link.permit`, `link.connect_as`, `allow_path.add`, `resume` and
@@ -264,12 +265,16 @@ given and not used.
   minutes. `pair.finalize`, and each task that is approved, need their own.
 - **What does not fit is refused.** These fail with `hello_too_long`, and the
   password still works: a task or note longer than 280 characters, a prompt
-  longer than 600 characters in all, text or a path with characters a person
-  cannot see, and a folder path with a quotation mark of any kind or two
-  spaces in a row. Text is not shown letter by letter: line breaks and runs of
-  spaces show as one space, and runs of quotation marks as one apostrophe. The
-  names of a task's files are left out when they do not fit or cannot be
-  shown; the prompt then says how many files there are and that they are not
+  longer than 600 characters in all, and text that the prompt could not show
+  exactly. That is text with a line break in it, a tab, two spaces in a row,
+  characters a person cannot see, letters written from right to left, more
+  than 3 accents on one character, two quotation marks next to each other, or
+  a quotation mark other than `"`, `'` and the backtick. The prompt changes
+  one thing: `"` in a task or note shows as `'`. Text where that could mislead
+  is refused: `"` together with `'`, a backtick, `$` or `\"`. A folder path
+  may have no quotation mark but a `'` inside a word (`O'Brien`). The names of
+  a task's files follow the same rule; when one cannot be shown, or they do
+  not fit, the prompt says how many files there are and that they are not
   shown.
 - **Limits.** One prompt at a time (`hello_busy`), open for at most 2
   minutes. After 3 prompts in a row that were not approved, `hello_blocked`
@@ -830,7 +835,7 @@ claimed it yet, so a slow session and a stuck one look different.
 | `hello_cancelled` | The person did not approve the prompt within 2 minutes |
 | `hello_busy` | Another prompt is open, or one was just abandoned |
 | `hello_blocked` | Too many prompts were not approved; use the password or wait 15 minutes |
-| `hello_too_long` | The prompt could not show all of it; use the password |
+| `hello_too_long` | The prompt could not show it in full and exactly; use the password |
 | `approval_changed` | The call would no longer do what the person approved |
 | `rate_limited` | `review.list` more than 6 times a minute |
 | `already_claimed` | Another session claimed the task |

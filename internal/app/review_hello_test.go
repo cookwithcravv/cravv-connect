@@ -56,7 +56,7 @@ func linkItem(l store.Link) string { return fmt.Sprintf("link-%d", l.Num) }
 
 func TestReviewHelloAcceptsALink(t *testing.T) {
 	e := newApproveEnv(t)
-	l := e.request(t, store.Link{Proposed: core.PermTasksAuto, RemotePurpose: "trains  models", Note: `say "yes"`})
+	l := e.request(t, store.Link{Proposed: core.PermTasksAuto, RemotePurpose: "trains models", Note: `say "yes"`})
 	if _, err := e.reviewHello(e.dial(), linkItem(l)); !ipc.IsKind(err, ipc.KindNotShared) {
 		t.Fatalf("a connection that shares nothing: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestReviewHelloAcceptsALink(t *testing.T) {
 	if err != nil || res != (ipc.ReviewDecideResult{Item: linkItem(l), Outcome: "accepted", Link: l.Num, Permission: "tasks-ask"}) {
 		t.Fatalf("%+v, %v", res, err)
 	}
-	purpose, _ := quoteText("trains  models")
+	purpose, _ := quoteText("trains models")
 	note, _ := quoteText(`say "yes"`)
 	want := fmt.Sprintf(`Accept link %d from mac/helper (machine %s) to your session "lead" at tasks-ask: it can send tasks here, and each one waits for your approval.`+
 		` It asked for tasks-auto. Its purpose says: %s Its note says: %s`, l.Num, e.b.Short(), purpose, note)
@@ -91,7 +91,7 @@ func TestReviewHelloApprovesATask(t *testing.T) {
 	if err != nil || res.Outcome != "approved" || res.Link != e.links["active"] || e.taskState(t, heldShort) != core.TaskQueued {
 		t.Fatalf("%+v, %v, %s", res, err, e.taskState(t, heldShort))
 	}
-	says, _ := quoteText("run\n\tthe   tests")
+	says, _ := quoteText("run the tests")
 	want := fmt.Sprintf(`Let your session "lead" carry out a task from gpu-box/trainer (machine %s) on link %d at tasks-ask. The task says: %s`, e.a.Short(), res.Link, says)
 	if got := e.ask.last(); got != want {
 		t.Fatalf("prompt\n%s\nwant\n%s", got, want)

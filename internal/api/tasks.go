@@ -91,6 +91,7 @@ func (h *handlers) taskResult(ctx context.Context) func(store.Task, error) (any,
 }
 
 func (h *handlers) approvalsList(ctx context.Context, cs *ipc.ConnState, _ ipc.Empty) (any, error) {
+	kills := h.p.Control.Kills() // before: a kill from here on ends the follow-up
 	tasks, err := h.p.Tasks.Approvals(ctx)
 	if err != nil {
 		return nil, err
@@ -102,7 +103,6 @@ func (h *handlers) approvalsList(ctx context.Context, cs *ipc.ConnState, _ ipc.E
 	if ipc.Granted(ctx, cs) {
 		// Who may see the list may deny what is on it. Approving a task needs
 		// an approval that shows that task.
-		kills := h.p.Control.Kills()
 		cs.AllowCalls(ipc.MethodApprovalsDecide, func(canonical json.RawMessage) bool {
 			var p ipc.ApprovalsDecideParams
 			return h.p.Control.Kills() == kills && json.Unmarshal(canonical, &p) == nil && !p.Approve

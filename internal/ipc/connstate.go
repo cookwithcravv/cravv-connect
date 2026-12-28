@@ -104,6 +104,13 @@ func (c *ConnState) Unlock(ttl time.Duration) time.Time {
 	return c.unlockedUntil
 }
 
+// UnlockedFor returns how long the password window stays open (0: closed).
+func (c *ConnState) UnlockedFor() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return max(0, c.unlockedUntil.Sub(c.clock.Now()))
+}
+
 // Lock closes the password window.
 func (c *ConnState) Lock() {
 	c.mu.Lock()
