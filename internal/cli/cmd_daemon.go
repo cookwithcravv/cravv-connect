@@ -148,21 +148,39 @@ func startDaemon(ctx context.Context, env *Env) error {
 			return err
 		}
 	}
+	// done ends the wait: the daemon answers, or it never will. silent is set
+	// while one holds the connection and does not answer (only on Windows): it
+	// may still be starting, but if the wait ends like this, it is the reason.
+	var silent error
+	done := func() (bool, error) {
+		err := askStatus(ctx, env, nil)
+		silent = nil
+		if errors.Is(err, ipc.ErrNoAnswer) {
+			silent = err
+		}
+		return err == nil || unreachable(err) != nil, unreachable(err)
+	}
 	deadline := time.Now().Add(startWait)
 	for time.Now().Before(deadline) {
-		if up, err := daemonAnswers(ctx, env, nil); up || err != nil {
+		if ok, err := done(); ok {
 			return err
 		}
 		select {
 		case <-exited:
-			if up, err := daemonAnswers(ctx, env, nil); up || err != nil { // another daemon won the socket
+			if ok, err := done(); ok { // another daemon won the socket
 				return err
+			}
+			if silent != nil {
+				return silent
 			}
 			return fmt.Errorf("the daemon exited while starting; see %s%s", paths.Log, stderrTail(paths.StderrLog()))
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
+	}
+	if silent != nil {
+		return silent
 	}
 	return fmt.Errorf("daemon did not start within %s; see %s and %s%s", startWait, paths.Log, paths.StderrLog(),
 		stderrTail(paths.StderrLog()))
@@ -190,17 +208,22 @@ func stderrTail(path string) string {
 // nil, and reports whether it answered. The only errors are those of
 // unreachable.
 func daemonAnswers(ctx context.Context, env *Env, st *ipc.StatusResult) (bool, error) {
+	err := askStatus(ctx, env, st)
+	return err == nil, unreachable(err)
+}
+
+// askStatus is daemonAnswers with the reason why the daemon did not answer.
+func askStatus(ctx context.Context, env *Env, st *ipc.StatusResult) error {
 	c, err := connect(ctx, env)
 	if err != nil {
-		return false, unreachable(err)
+		return err
 	}
 	defer c.Close()
 	var result any
 	if st != nil {
 		result = st
 	}
-	err = c.Call(ctx, ipc.MethodStatus, nil, result)
-	return err == nil, unreachable(err)
+	return c.Call(ctx, ipc.MethodStatus, nil, result)
 }
 
 // unreachable returns err if it means that this process can neither talk to a
@@ -324,8 +347,11 @@ func stopDaemonOn(ctx context.Context, env *Env, goos string) (bool, error) {
 	if err != nil {
 		return false, unreachable(err)
 	}
-	if s, ok := c.(serverPIDer); ok && !hasPID {
-		pid, hasPID = s.ServerPID()
+	if s, ok := c.(serverPIDer); ok {
+		// Only on Windows. It is the process that answers, whatever the file says.
+		if p, ok := s.ServerPID(); ok {
+			pid, hasPID = p, true
+		}
 	}
 	err = c.Call(ctx, ipc.MethodStatus, nil, nil)
 	if err == nil {

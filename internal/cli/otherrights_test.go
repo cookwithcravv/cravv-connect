@@ -35,9 +35,10 @@ func TestDaemonThatCannotBeReached(t *testing.T) {
 	})
 }
 
-// A pipe that exists but accepts nobody is a daemon that starts or hangs. stop
-// and status must not call that "not running": an update would then replace the
-// programs under it.
+// A pipe that exists but accepts nobody is most likely a daemon that starts or
+// hangs. stop and status must not call that "not running": install.ps1 goes on
+// with the update in either case, but only then tells the person that the
+// daemon may still run the old version.
 func TestStopAndStatusWithASilentDaemon(t *testing.T) {
 	for _, name := range []string{"stop", "status"} {
 		_, env, out := newSignIn(t)
@@ -165,3 +166,31 @@ func TestSetupDoesNotHangOnASilentDaemon(t *testing.T) {
 		}
 	}
 }
+
+// A daemon that hangs keeps the new one from starting. The person hears of
+// the old one, not of the new one's end.
+func TestStartMeetsASilentDaemon(t *testing.T) {
+	defer func(d time.Duration) { startWait = d }(startWait)
+	startWait = 300 * time.Millisecond
+	for _, installed := range []bool{false, true} { // true: nobody sees the new daemon end
+		e, env, out := newSignIn(t)
+		e.installed = installed
+		env.Service = silentStart{e}
+		var errb strings.Builder
+		env.Stderr = &errb
+		env.Dial = func(context.Context) (Caller, error) { return nil, ipc.ErrNoAnswer }
+		env.Spawn = func(string, []string, string) (<-chan struct{}, error) {
+			exited := make(chan struct{})
+			close(exited)
+			return exited, nil
+		}
+		if code := Main([]string{"daemon", "start"}, env); code != 1 || out() != "" || errb.String() != "error: "+noAnswerText+"\n" {
+			t.Errorf("entry %v: %d, %q", installed, code, errb.String())
+		}
+	}
+}
+
+// silentStart is a sign-in entry whose daemon does not come up.
+type silentStart struct{ *signInEntry }
+
+func (silentStart) Start(context.Context) error { return nil }

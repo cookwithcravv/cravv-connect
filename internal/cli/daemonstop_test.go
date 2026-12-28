@@ -48,10 +48,11 @@ func TestDaemonStopUsesShutdownAndWaitsForSocket(t *testing.T) {
 
 // The daemon closes its socket and removes its pid file before its process
 // ends. On Windows stop waits for the process, whose files are locked until
-// then, and never signals it. Without a pid file the connection names it.
+// then, and never signals it. The connection names it for certain; the pid file,
+// which may be left from another daemon, only stands in for that.
 func TestDaemonStopWaitsForALingeringProcess(t *testing.T) {
-	for _, from := range []string{"pid file", "connection"} {
-		t.Run(from, func(t *testing.T) { testStopWaitsForALingeringProcess(t, from == "pid file") })
+	for _, from := range []string{"pid file", "connection", "connection and an old pid file"} {
+		t.Run(from, func(t *testing.T) { testStopWaitsForALingeringProcess(t, from != "connection", from != "pid file") })
 	}
 }
 
@@ -63,7 +64,7 @@ type callerWithPID struct {
 
 func (c callerWithPID) ServerPID() (int, bool) { return c.pid, true }
 
-func testStopWaitsForALingeringProcess(t *testing.T, hasPIDFile bool) {
+func testStopWaitsForALingeringProcess(t *testing.T, hasPIDFile, knowsPID bool) {
 	fd := newFakeDaemon(t)
 	fd.reply(ipc.MethodStatus, ipc.GateAllowWhenKilled, ipc.StatusResult{})
 	proc := idleProcess(t)
@@ -72,12 +73,17 @@ func testStopWaitsForALingeringProcess(t *testing.T, hasPIDFile bool) {
 		if err := os.Remove(pidFile); err != nil {
 			t.Fatal(err)
 		}
+	} else if knowsPID {
+		old := idleProcess(t)
+		old.recordIn(t, fd)
+		old.end()
+		<-old.exited
 	}
 	env, _, _ := fd.env(&fakePrompter{}, "")
 	dial := env.Dial
 	env.Dial = func(ctx context.Context) (Caller, error) {
 		c, err := dial(ctx)
-		if err != nil || hasPIDFile {
+		if err != nil || !knowsPID {
 			return c, err
 		}
 		return callerWithPID{c, proc.cmd.Process.Pid}, nil
