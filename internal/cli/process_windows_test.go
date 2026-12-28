@@ -11,6 +11,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/cookwithcravv/cravv-connect/internal/detach"
 	"golang.org/x/sys/windows"
 )
 
@@ -28,7 +29,7 @@ func TestProcHelper(t *testing.T) {
 	case "parent":
 		waitForFile(t, filepath.Join(dir, "go"))
 		cmd := helperCmd(dir, "child")
-		if _, err := startDetached(cmd); err != nil {
+		if _, err := detach.Start(cmd); err != nil {
 			t.Fatal(err)
 		}
 		waitForFile(t, filepath.Join(dir, "pid"))
@@ -140,7 +141,7 @@ func TestDetachedProcessOutlivesParent(t *testing.T) {
 				t.Fatalf("parent: %v\n%s", err, out.String())
 			}
 			// The other cases may run in a job of the test runner's.
-			if !c.survives && !strings.Contains(out.String(), jobNotice) {
+			if !c.survives && !strings.Contains(out.String(), detach.JobNotice) {
 				t.Errorf("no notice that the job may end the process: %q", out.String())
 			}
 			b, err := os.ReadFile(filepath.Join(dir, "pid"))

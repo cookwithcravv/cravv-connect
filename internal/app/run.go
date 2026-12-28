@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"time"
 
@@ -24,21 +25,43 @@ import (
 // the desktop notifier and the identity store. version is the binary's
 // version, which status reports (so a newer CLI can restart an older daemon).
 func Run(ctx context.Context, paths config.Paths, logger *slog.Logger, version string) error {
+	return run(ctx, paths, logger, version, runtime.GOOS == "windows", daemon.New)
+}
+
+// run is Run. claimFirst listens before the daemon is built: building it marks
+// every session in the store as away, which a second daemon must not do to the
+// sessions of the running one. On Windows that second daemon is likely, since
+// the sign-in entry may run minutes after the user started one.
+func run(ctx context.Context, paths config.Paths, logger *slog.Logger, version string, claimFirst bool,
+	build func(daemon.Options) (*daemon.Daemon, error)) error {
 	cfg, err := config.LoadReady(paths)
 	if err != nil {
 		return err
 	}
 	clock := core.SystemClock{}
-	d, err := daemon.New(daemon.Options{Paths: paths, Config: cfg, Version: version, Clock: clock, Log: logger})
+	var ln net.Listener
+	if claimFirst {
+		l, removePID, err := listenWithPID(paths)
+		if err != nil {
+			return err
+		}
+		defer removePID()
+		defer l.Close() // Serve closes it too, but the build may fail
+		ln = l
+	}
+	d, err := build(daemon.Options{Paths: paths, Config: cfg, Version: version, Clock: clock, Log: logger})
 	if err != nil {
 		return err
 	}
 	defer d.Close()
-	ln, removePID, err := listenWithPID(paths)
-	if err != nil {
-		return err
+	if !claimFirst {
+		l, removePID, err := listenWithPID(paths)
+		if err != nil {
+			return err
+		}
+		defer removePID()
+		ln = l
 	}
-	defer removePID()
 	return Serve(ctx, d, ln, clock, logger)
 }
 

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -13,7 +14,14 @@ import (
 const EnvClaude = "CRAVV_CLAUDE"
 
 // ErrClaudeNotFound refuses an offer the daemon could not run.
-var ErrClaudeNotFound = errors.New("claude not found by the daemon: set CRAVV_CLAUDE in the daemon's service environment")
+var ErrClaudeNotFound = errors.New(claudeNotFoundText(runtime.GOOS))
+
+func claudeNotFoundText(goos string) string {
+	if goos == "windows" { // the daemon has no environment of its own there
+		return "claude not found by the daemon: set CRAVV_CLAUDE as a saved user environment variable, then restart the daemon from a new terminal"
+	}
+	return "claude not found by the daemon: set CRAVV_CLAUDE in the daemon's service environment"
+}
 
 // FindClaude returns the claude executable to run: $CRAVV_CLAUDE, claude on
 // the PATH, the first executable of the usual install places, or "claude"

@@ -273,6 +273,7 @@ func assemble(opts Options, db store.Store) (*Daemon, error) {
 	if err := d.shared.AwayAll(ctx); err != nil {
 		return nil, err
 	}
+	removeLeftoverWakeFiles(ctx, runtime.GOOS, opts.Paths.Home, time.Now(), db, d.log)
 	kill.SetHooks(KillHooks{
 		BeforeKill: func(ctx context.Context) {
 			d.host.StopAll() // managed runs end first: their process groups are killed

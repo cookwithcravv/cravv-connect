@@ -11,6 +11,7 @@ import (
 
 	"github.com/cookwithcravv/cravv-connect/internal/app"
 	"github.com/cookwithcravv/cravv-connect/internal/config"
+	"github.com/cookwithcravv/cravv-connect/internal/detach"
 	"github.com/cookwithcravv/cravv-connect/internal/install"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/privfile"
@@ -103,7 +104,7 @@ func spawnDetached(exe string, args []string, logPath string) (<-chan struct{}, 
 	defer logf.Close()
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd, err = startDetached(cmd)
+	cmd, err = detach.Start(cmd)
 	if err != nil {
 		return nil, err
 	}

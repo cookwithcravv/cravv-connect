@@ -246,7 +246,7 @@ func TestSetupFirstMachine(t *testing.T) {
 	}
 	for _, want := range []string{
 		"\n== Relay ==\n", "\n== This machine ==\nInitialized cravv-connect in ",
-		"\n== Daemon ==\nDaemon installed as a login service and started.\n",
+		"\n== Daemon ==\n" + daemonInstalled,
 		"Connected to the relay https://relay.example.com.\n",
 		"\n== Agents ==\n", "Installed cravv-connect for claude. Restart it so it loads the MCP server.\n",
 		"codex: not found on this machine, skipped.\n",
@@ -436,7 +436,8 @@ func TestSetupRerunOffersMissingSteps(t *testing.T) {
 		t.Fatalf("stdout\n%s", out)
 	}
 	wantAsked := []string{
-		"line: The daemon is not running. Install it as a login service and start it? (Y/n)",
+		onWindows("line: The daemon is not running. Start it now and whenever you sign in to Windows? (Y/n)",
+			"line: The daemon is not running. Install it as a login service and start it? (Y/n)"),
 		"line: Add cravv-connect to claude? (Y/n)",
 		"line: Pair a device now? (y/N)",
 	}

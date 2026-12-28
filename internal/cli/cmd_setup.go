@@ -31,7 +31,7 @@ func newSetupCmd(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "setup",
 		Short: "Set this machine up step by step: relay, daemon, agents, pairing (safe to run again)",
-		Long: "Set this machine up step by step: the relay (or a LAN test relay), init, the daemon as a login service,\n" +
+		Long: "Set this machine up step by step: the relay (or a LAN test relay), init, the daemon" + onWindows("", " as a login service") + ",\n" +
 			"the agent integrations, and pairing a device. Run it again at any time: it shows what is set up and\n" +
 			"offers the missing steps. On another machine, use `cravv-connect setup --join <code>` with the join\n" +
 			"code this machine shows.",
@@ -105,6 +105,13 @@ func runSetup(ctx context.Context, env *Env, o setupOptions) error {
 		}
 		s.resetting, configured = true, false
 	}
+	// Setup installs the daemon after it wrote the new configuration, so find
+	// out now whether that will work.
+	if !configured {
+		if err := canInstall(env); err != nil {
+			return s.finishReset(cfg, err)
+		}
+	}
 	if jc != nil {
 		err = s.joinFlow(*jc, cfg, configured)
 	} else {
@@ -114,10 +121,14 @@ func runSetup(ctx context.Context, env *Env, o setupOptions) error {
 }
 
 // stopForReset stops a running daemon before init writes the new relay; it
-// is called only after the new relay answers and was confirmed.
+// is called only after the new relay answers and was confirmed. A daemon that
+// could not be started again is not stopped.
 func (s *setup) stopForReset() error {
 	if !s.resetting || !daemonUp(s.ctx, s.env) {
 		return nil
+	}
+	if err := canInstall(s.env); err != nil {
+		return err
 	}
 	s.stopped = true
 	return s.run(newDaemonStopCmd)
@@ -286,13 +297,17 @@ func (s *setup) daemonOnline(install, needRelay bool) (ipc.StatusResult, error) 
 	s.section("Daemon")
 	if !daemonUp(s.ctx, s.env) {
 		if !install {
-			ok, err := s.agree("The daemon is not running. Install it as a login service and start it?", true)
+			ok, err := s.agree(onWindows("The daemon is not running. Start it now and whenever you sign in to Windows?",
+				"The daemon is not running. Install it as a login service and start it?"), true)
 			if err != nil {
 				return ipc.StatusResult{}, err
 			}
 			if !ok {
 				return ipc.StatusResult{}, errors.New("setup needs the daemon: run `cravv-connect daemon install` or `cravv-connect daemon run`")
 			}
+		}
+		if err := canInstall(s.env); err != nil {
+			return ipc.StatusResult{}, err
 		}
 		if err := s.run(newDaemonInstallCmd); err != nil {
 			return ipc.StatusResult{}, err

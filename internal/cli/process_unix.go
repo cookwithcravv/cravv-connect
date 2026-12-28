@@ -4,21 +4,8 @@ package cli
 
 import (
 	"errors"
-	"os/exec"
 	"syscall"
 )
-
-// detach makes cmd run in a session of its own, so it outlives this process
-// and its terminal.
-func detach(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-}
-
-// startDetached detaches and starts cmd. It returns the command to wait for.
-func startDetached(cmd *exec.Cmd) (*exec.Cmd, error) {
-	detach(cmd)
-	return cmd, cmd.Start()
-}
 
 // processGone reports whether no process has this pid.
 func processGone(pid int) bool {

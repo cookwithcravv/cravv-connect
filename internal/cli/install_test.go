@@ -126,13 +126,19 @@ func TestDaemonInstallCommands(t *testing.T) {
 	}
 	setup := &fakeSetup{}
 	env.ServiceSetup = setup
-	if code := Main([]string{"daemon", "install"}, env); code != 0 || setup.installed != "/usr/local/bin/cravv-connect" ||
-		!strings.HasPrefix(out.String(), "Daemon installed as a login service and started.\n") {
-		t.Fatalf("%q", out.String())
+	// The texts of macOS and Linux; signin_test.go has those of Windows.
+	if err := installDaemon(context.Background(), env, "darwin"); err != nil || setup.installed != "/usr/local/bin/cravv-connect" ||
+		out.String() != "Daemon installed as a login service and started.\n" {
+		t.Fatalf("%v %q", err, out.String())
 	}
 	out.Reset()
-	if code := Main([]string{"daemon", "uninstall"}, env); code != 0 || setup.removed == "" || out.String() != "Daemon service removed.\n" {
-		t.Fatalf("%q", out.String())
+	if err := installDaemon(context.Background(), env, "linux"); err != nil ||
+		!strings.HasPrefix(out.String(), "Daemon installed as a login service and started.\nOn a headless Linux box") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	out.Reset()
+	if err := uninstallDaemon(context.Background(), env, "darwin"); err != nil || setup.removed == "" || out.String() != "Daemon service removed.\n" {
+		t.Fatalf("%v %q", err, out.String())
 	}
 }
 
@@ -182,11 +188,11 @@ func TestDaemonInstallReportsDaemonNotStarting(t *testing.T) {
 	installWait = 200 * time.Millisecond
 	t.Cleanup(func() { installWait = old })
 	fd := newFakeDaemon(t) // never started: nothing answers on the socket
-	env, _, errb := fd.env(&fakePrompter{}, "")
+	env, _, _ := fd.env(&fakePrompter{}, "")
 	env.ServiceSetup = &fakeSetup{}
 	env.Executable = func() (string, error) { return "/usr/local/bin/cravv-connect", nil }
-	if code := Main([]string{"daemon", "install"}, env); code != 1 ||
-		!strings.Contains(errb.String(), "did not answer") || !strings.Contains(errb.String(), "daemon.log") {
-		t.Fatalf("code %d stderr %q", code, errb.String())
+	if err := installDaemon(context.Background(), env, "darwin"); err == nil ||
+		!strings.Contains(err.Error(), "did not answer") || !strings.Contains(err.Error(), "daemon.log") {
+		t.Fatalf("installDaemon = %v", err)
 	}
 }

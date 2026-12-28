@@ -1,15 +1,15 @@
 #!/bin/sh
 # Prints the license texts of every module linked into the released binaries
-# (cravv-connect, cravv-relay, cravv-conformance, for macOS, Linux and
-# Windows). The
-# release archives ship the output as THIRD_PARTY_LICENSES.
+# (cravv-connect, cravv-connect-background, cravv-relay, cravv-conformance, for
+# macOS, Linux and Windows). The release archives ship the output as
+# THIRD_PARTY_LICENSES.
 # Usage (from the repo root): scripts/third_party_licenses.sh > THIRD_PARTY_LICENSES
 set -eu
 
 mods="$(
   for os in darwin linux windows; do
     GOOS="$os" go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}} {{.Dir}}{{end}}{{end}}' \
-      ./cmd/cravv-connect ./cmd/cravv-relay ./cmd/cravv-conformance
+      ./cmd/cravv-connect ./cmd/cravv-connect-background ./cmd/cravv-relay ./cmd/cravv-conformance
   done | sort -u
 )"
 
