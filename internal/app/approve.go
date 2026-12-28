@@ -61,9 +61,9 @@ var describers = map[string]func(approvals, context.Context, json.RawMessage) (a
 }
 
 // Describe says what a call would do. The text comes from the daemon's own
-// records, with what anybody else wrote at the end. Everything a peer or a
-// client chose is either checked to be a plain name or shown in quotes it
-// cannot close.
+// records. Names a peer or a client chose stand in it only if they are plain
+// names. Any other text of theirs comes last and runs to the end of the prompt,
+// without quotes (upToTheEnd says so, atTheEnd checks it).
 func (a approvals) Describe(ctx context.Context, method string, canonical json.RawMessage) (api.Approval, error) {
 	f, ok := describers[method]
 	if !ok {

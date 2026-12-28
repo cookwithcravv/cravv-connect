@@ -711,9 +711,11 @@ fingerprint or PIN), or with the Windows password as the backup.
   never report a result, so a local program cannot claim a Windows Hello
   approval.
 - **The prompt says what you approve**, built by the daemon from the request:
-  the machine and part of its ID, the session, the level or the folder. What
-  somebody else wrote (a task, a note, file names) comes last, in quotes it
-  cannot close.
+  the machine and part of its ID, the session, the level or the folder. File
+  names stand among these words, and only when they are plain names; otherwise
+  the prompt gives just the number of files. What somebody else wrote (a task,
+  a purpose, a note) comes last, after "up to the end of this prompt:", without
+  quotes: everything from there to the end is theirs.
 - **The number shows which request is yours.** For a request from the CLI or
   the web UI, the daemon makes a random 4-digit number. The terminal or page
   shows it, and the prompt starts with it. Cancel a prompt whose number is not
