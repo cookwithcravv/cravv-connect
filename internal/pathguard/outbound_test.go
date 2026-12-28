@@ -209,3 +209,19 @@ func TestOutboundRefusesMoreSecretFiles(t *testing.T) {
 		}
 	}
 }
+
+// Without any usable root the reason for the project folder is named, if there
+// is one. Only Windows refuses a folder for what it is.
+func TestNoRoots(t *testing.T) {
+	const plain = "no project folder registered"
+	for _, err := range []error{nil, os.ErrNotExist} {
+		if got := noRoots(err); !errors.Is(got, core.ErrPathRefused) || got.Error() != core.ErrPathRefused.Error()+": "+plain {
+			t.Errorf("noRoots(%v) = %v", err, got)
+		}
+	}
+	got := noRoots(refuse(`P:\proj is on a network drive`))
+	want := core.ErrPathRefused.Error() + `: files cannot be sent from this project folder: P:\proj is on a network drive; it must be on a local drive of this PC`
+	if !errors.Is(got, core.ErrPathRefused) || got.Error() != want {
+		t.Errorf("noRoots = %v, want %s", got, want)
+	}
+}

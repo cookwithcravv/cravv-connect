@@ -38,6 +38,9 @@ func main() {
 		up := exists(running)
 		fmt.Fprintln(os.Stderr, "a note on stderr is not an error")
 		switch {
+		case args != "daemon start" && exists(filepath.Join(state, "refuse-"+os.Args[2])):
+			fmt.Fprintln(os.Stderr, "error: the daemon is running with other rights than this window, so it refuses this command.")
+			os.Exit(1)
 		case args == "daemon status" && exists(filepath.Join(state, "mute")):
 			fmt.Fprintln(os.Stderr, "error: timeout")
 			os.Exit(1)

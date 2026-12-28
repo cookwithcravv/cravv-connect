@@ -69,7 +69,7 @@ func listen(path string) (net.Listener, error) {
 	}
 }
 
-// whoHolds returns ErrAlreadyRunning or errForeignPipe when someone listens
+// whoHolds returns ErrAlreadyRunning or ErrForeignPipe when someone listens
 // at path, and nil when nobody does.
 func whoHolds(path string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -79,7 +79,7 @@ func whoHolds(path string) error {
 	case err == nil:
 		c.Close()
 		return ErrAlreadyRunning
-	case errors.Is(err, errForeignPipe):
+	case errors.Is(err, ErrForeignPipe):
 		return err
 	case errors.Is(err, context.DeadlineExceeded): // it exists, but is busy
 		return ErrAlreadyRunning
@@ -104,7 +104,7 @@ func dial(ctx context.Context, path string) (net.Conn, error) {
 	// act as this user.
 	c, err := winio.DialPipeContext(ctx, path)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		return nil, errForeignPipe // this user has access to its own pipes
+		return nil, ErrForeignPipe // this user has access to its own pipes
 	}
 	if err != nil {
 		return nil, err
@@ -130,7 +130,7 @@ func checkPipeOwner(c net.Conn, want *windows.SID) error {
 		return fmt.Errorf("ipc: read the pipe's owner: %w", err)
 	}
 	if owner == nil || !owner.Equals(want) {
-		return errForeignPipe
+		return ErrForeignPipe
 	}
 	return nil
 }
@@ -160,15 +160,11 @@ func moreRightsThanServer(c net.Conn) bool {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return false
 	}
-	h, ok := pipeHandle(c)
+	pid, ok := serverPID(c)
 	if !ok {
 		return false
 	}
-	var pid uint32
-	if err := windows.GetNamedPipeServerProcessId(h, &pid); err != nil {
-		return false
-	}
-	t, err := processToken(pid)
+	t, err := processToken(uint32(pid))
 	if err != nil {
 		return false
 	}
@@ -196,6 +192,19 @@ func pipeHandle(c net.Conn) (windows.Handle, bool) {
 		return 0, false
 	}
 	return windows.Handle(f.Fd()), true
+}
+
+// serverPID returns the PID of the process that listens on the pipe.
+func serverPID(c net.Conn) (int, bool) {
+	h, ok := pipeHandle(c)
+	if !ok {
+		return 0, false
+	}
+	var pid uint32
+	if err := windows.GetNamedPipeServerProcessId(h, &pid); err != nil {
+		return 0, false
+	}
+	return int(pid), true
 }
 
 // peerPID returns the PID of the process that opened the pipe.

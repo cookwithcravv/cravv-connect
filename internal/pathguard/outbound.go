@@ -47,7 +47,8 @@ func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 
 	type root struct{ lexical, real string }
 	var roots []root
-	for _, r := range append([]string{projectDir}, o.extraRoots...) {
+	var projectErr error // why projectDir is not a root
+	for i, r := range append([]string{projectDir}, o.extraRoots...) {
 		if r == "" {
 			continue
 		}
@@ -57,12 +58,15 @@ func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 		}
 		real, err := RealPath(abs)
 		if err != nil {
+			if i == 0 {
+				projectErr = err
+			}
 			continue
 		}
 		roots = append(roots, root{lexical: abs, real: real})
 	}
 	if len(roots) == 0 {
-		return "", nil, refuse("no project folder registered")
+		return "", nil, noRoots(projectErr)
 	}
 
 	// The path as written must not name a dot-directory or secret file,
@@ -111,6 +115,16 @@ func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 		return "", nil, refuse("%s is larger than 100 MB", lexical)
 	}
 	return real, fi, nil
+}
+
+// noRoots is the refusal when no folder may be sent from. RealPath refuses a
+// folder only on Windows (a network share, for example); then that is the reason.
+func noRoots(projectErr error) error {
+	if !errors.Is(projectErr, core.ErrPathRefused) {
+		return refuse("no project folder registered")
+	}
+	why := strings.TrimPrefix(projectErr.Error(), core.ErrPathRefused.Error()+": ")
+	return refuse("files cannot be sent from this project folder: %s; it must be on a local drive of this PC", why)
 }
 
 // within reports whether target is root itself or below it, and returns the

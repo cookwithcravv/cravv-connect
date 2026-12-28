@@ -14,10 +14,10 @@ var ErrAlreadyRunning = errors.New("daemon already running")
 // unix socket nor a named pipe (an in-process net.Pipe): it has no peer process.
 var errNoPeerProcess = errors.New("not a socket or named pipe")
 
-// errForeignPipe is returned when a program of another user holds the
-// daemon's pipe name. It happens only on Windows, where anyone can create a
-// pipe under any free name.
-var errForeignPipe = errors.New("another user's program holds the name of cravv-connect's local connection; " +
+// ErrForeignPipe is returned by Dial and Listen when a program of another user
+// holds the daemon's pipe name. It happens only on Windows, where anyone can
+// create a pipe under any free name.
+var ErrForeignPipe = errors.New("another user's program holds the name of cravv-connect's local connection; " +
 	"nothing was sent to it")
 
 // ErrOtherRights is returned by Call when this process has administrator
