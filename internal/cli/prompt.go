@@ -17,8 +17,8 @@ type Prompter interface {
 	Line(prompt, def string) (string, error)
 }
 
-// TTYPrompter talks to the terminal itself (openTTY), so piped stdin
-// or stdout (for example an agent running the CLI) can never supply the
+// TTYPrompter talks to the terminal itself (openTTY), so piped
+// stdin or stdout (for example an agent running the CLI) can never supply the
 // password.
 type TTYPrompter struct{}
 
@@ -30,7 +30,11 @@ func (TTYPrompter) Password(prompt string) (string, error) {
 	defer in.Close()
 	defer out.Close()
 	fmt.Fprint(out, prompt)
-	b, err := term.ReadPassword(int(in.Fd()))
+	var b []byte
+	err = readConsole(in, out, false, func() (err error) {
+		b, err = term.ReadPassword(int(in.Fd()))
+		return err
+	})
 	fmt.Fprintln(out)
 	if err != nil {
 		return "", ErrNoTerminal
@@ -50,7 +54,11 @@ func (TTYPrompter) Line(prompt, def string) (string, error) {
 	} else {
 		fmt.Fprintf(out, "%s: ", prompt)
 	}
-	line, err := bufio.NewReader(in).ReadString('\n')
+	var line string
+	err = readConsole(in, out, true, func() (err error) {
+		line, err = bufio.NewReader(in).ReadString('\n')
+		return err
+	})
 	if err != nil && line == "" {
 		return "", ErrNoTerminal
 	}

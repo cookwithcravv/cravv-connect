@@ -18,3 +18,6 @@ func openTTY() (in, out *os.File, err error) {
 	}
 	return f, f, nil
 }
+
+// readConsole runs read. A terminal's mode needs no care here.
+func readConsole(_, _ *os.File, _ bool, read func() error) error { return read() }

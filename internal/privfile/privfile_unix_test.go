@@ -35,6 +35,12 @@ func TestModes(t *testing.T) {
 	}
 	wantMode(t, p, 0o600)
 
+	sub := filepath.Join(dir, "sub")
+	if err := Mkdir(sub); err != nil {
+		t.Fatal(err)
+	}
+	wantMode(t, sub, 0o700)
+
 	os.Chmod(dir, 0o755)
 	os.Chmod(p, 0o644)
 	// EnsureDir and OpenFile leave what is already there alone, as the

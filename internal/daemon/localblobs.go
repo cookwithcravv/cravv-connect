@@ -43,7 +43,7 @@ func (b *LocalBlobs) Create(_ context.Context, _ ed25519.PublicKey, size int64, 
 	}
 	id := strings.ToLower(core.NewIDAt(b.clock))
 	p := filepath.Join(b.dir, id)
-	if err := privfile.EnsureDir(p); err != nil {
+	if err := privfile.Mkdir(p); err != nil {
 		return "", err
 	}
 	meta := fmt.Sprintf("%d %d", chunks, b.clock.Now().UnixMilli())

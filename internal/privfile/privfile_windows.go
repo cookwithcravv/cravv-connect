@@ -78,15 +78,31 @@ func mkdirAll(id *identity, dir string) error {
 			return err
 		}
 	}
+	if err := mkdir(id, dir); err != nil {
+		// Another process may have made it first.
+		if fi, serr := os.Stat(dir); serr == nil && fi.IsDir() {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// Mkdir creates dir private. It is an error if dir exists.
+func Mkdir(dir string) error {
+	id, err := self()
+	if err != nil {
+		return err
+	}
+	return mkdir(id, dir)
+}
+
+func mkdir(id *identity, dir string) error {
 	p, err := windows.UTF16PtrFromString(dir)
 	if err == nil {
 		err = windows.CreateDirectory(p, id.attributes())
 	}
 	if err != nil {
-		// Another process may have made it first.
-		if fi, serr := os.Stat(dir); serr == nil && fi.IsDir() {
-			return nil
-		}
 		return &os.PathError{Op: "mkdir", Path: dir, Err: err}
 	}
 	return nil
@@ -108,9 +124,13 @@ func OpenFile(path string, flag int) (*os.File, error) {
 		return fail(err)
 	}
 	access, disposition := openMode(flag)
+	attrs := uint32(windows.FILE_ATTRIBUTE_NORMAL)
+	if disposition == windows.CREATE_NEW {
+		attrs |= windows.FILE_FLAG_OPEN_REPARSE_POINT // a link counts as existing
+	}
 	h, err := windows.CreateFile(name, access,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		id.attributes(), disposition, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		id.attributes(), disposition, attrs, 0)
 	if err != nil {
 		return fail(err)
 	}
@@ -201,7 +221,7 @@ func protectOpen(id *identity, h windows.Handle, path string) error {
 	if err != nil {
 		return err
 	}
-	if a.private() && a.protected {
+	if a.settled() {
 		return nil
 	}
 	dacl, _, err := id.sd.DACL()
@@ -222,7 +242,7 @@ func protectOpen(id *identity, h windows.Handle, path string) error {
 	if a, err = id.accessTo(h); err != nil {
 		return err
 	}
-	if !a.private() || !a.protected {
+	if !a.settled() {
 		return errNotPrivate
 	}
 	return nil
@@ -233,12 +253,34 @@ type access struct {
 	owned     bool // the current user is the owner
 	closed    bool // only the current user and SYSTEM have access
 	protected bool // nothing is inherited from the folder above
+	folder    bool
+	passesOn  bool // new files and folders below get full access for exactly the two
 }
 
-func (a access) private() bool { return a.owned && a.closed }
+// settled reports whether nothing needs tightening. A folder must also hand its
+// access on: other libraries create files in it without an access list.
+func (a access) settled() bool {
+	return a.owned && a.closed && a.protected && (!a.folder || a.passesOn)
+}
+
+// inherited reports whether ace gives full access to the folder it is on and
+// to everything below it.
+func inherited(ace *windows.ACCESS_ALLOWED_ACE) bool {
+	const all = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	const limited = windows.INHERIT_ONLY_ACE | windows.NO_PROPAGATE_INHERIT_ACE
+	return ace.Header.AceFlags&(all|limited) == all && ace.Mask&fileAllAccess == fileAllAccess
+}
+
+// fileAllAccess is FILE_ALL_ACCESS, which FA in the descriptor stands for.
+const fileAllAccess = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1FF
 
 func (id *identity) accessTo(h windows.Handle) (access, error) {
 	var a access
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return a, fmt.Errorf("read the file information: %w", err)
+	}
+	a.folder = info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
 	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT,
 		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -261,6 +303,7 @@ func (id *identity) accessTo(h windows.Handle) (access, error) {
 	if err != nil {
 		return a, fmt.Errorf("read the access list: %w", err)
 	}
+	var user, system, denied bool
 	for i := range uint32(dacl.AceCount) {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(dacl, i, &ace); err != nil {
@@ -268,16 +311,22 @@ func (id *identity) accessTo(h windows.Handle) (access, error) {
 		}
 		switch ace.Header.AceType {
 		case windows.ACCESS_DENIED_ACE_TYPE:
-			continue // takes access away
+			denied = true // takes access away
+			continue
 		case windows.ACCESS_ALLOWED_ACE_TYPE:
 			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-			if sid.Equals(id.user) || sid.Equals(id.system) {
+			// Both are the same for a process running as SYSTEM.
+			isUser, isSystem := sid.Equals(id.user), sid.Equals(id.system)
+			user = user || isUser && inherited(ace)
+			system = system || isSystem && inherited(ace)
+			if isUser || isSystem {
 				continue
 			}
 		}
 		return a, nil // someone else, or a kind of entry we cannot judge
 	}
 	a.closed = true
+	a.passesOn = user && system && !denied
 	return a, nil
 }
 

@@ -27,6 +27,9 @@ func MkdirAll(dir string) error {
 // its mode.
 func EnsureDir(dir string) error { return os.MkdirAll(dir, dirMode) }
 
+// Mkdir creates dir private. It is an error if dir exists.
+func Mkdir(dir string) error { return os.Mkdir(dir, dirMode) }
+
 // OpenFile is os.OpenFile for a private file.
 func OpenFile(path string, flag int) (*os.File, error) {
 	return os.OpenFile(path, flag, fileMode)

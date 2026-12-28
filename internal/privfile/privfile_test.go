@@ -82,6 +82,20 @@ func TestOpenFileFlags(t *testing.T) {
 	}
 }
 
+// Unlike MkdirAll, an existing folder or a missing parent is an error.
+func TestMkdirIsExclusive(t *testing.T) {
+	dir := t.TempDir()
+	if err := Mkdir(filepath.Join(dir, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Mkdir(filepath.Join(dir, "a")); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("again: %v", err)
+	}
+	if err := Mkdir(filepath.Join(dir, "b", "c")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("without a parent: %v", err)
+	}
+}
+
 func TestMkdirAllOverAFile(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "f")
 	if err := WriteFile(p, nil); err != nil {

@@ -56,14 +56,15 @@ func wantPrivate(t *testing.T, path string, notInherited bool) {
 	}
 }
 
-// openToEveryone gives path an entry for Everyone, inherited by children.
-func openToEveryone(t *testing.T, path string) {
+// setAccess replaces path's access list by the one in sddl, where USER stands
+// for the current user. Nothing is inherited from above.
+func setAccess(t *testing.T, path, sddl string) {
 	t.Helper()
 	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + tu.User.Sid.String() + ")(A;OICI;FR;;;WD)")
+	sd, err := windows.SecurityDescriptorFromString(strings.ReplaceAll(sddl, "USER", tu.User.Sid.String()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,10 +72,21 @@ func openToEveryone(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	setDACL(t, path, dacl)
+}
+
+func setDACL(t *testing.T, path string, dacl *windows.ACL) {
+	t.Helper()
 	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// openToEveryone gives path an entry for Everyone, inherited by children.
+func openToEveryone(t *testing.T, path string) {
+	t.Helper()
+	setAccess(t, path, "D:P(A;OICI;FA;;;USER)(A;OICI;FR;;;WD)")
 }
 
 func TestMkdirAllAccessList(t *testing.T) {
@@ -150,4 +162,65 @@ func TestOpenFileTightensExistingFile(t *testing.T) {
 	}
 	defer f.Close()
 	wantPrivate(t, p, true)
+}
+
+// A file without any access list is open to everyone, though it has no entry
+// that says so.
+func TestNullAccessListIsNotPrivate(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "wake")
+	if err := WriteFile(p, []byte("token")); err != nil {
+		t.Fatal(err)
+	}
+	setDACL(t, p, nil)
+	if f, err := OpenOwned(p); err == nil || !strings.Contains(err.Error(), "can be read by other users") {
+		t.Fatalf("OpenOwned = %v, %v", f, err)
+	}
+	if err := Protect(p); err != nil {
+		t.Fatal(err)
+	}
+	wantPrivate(t, p, true)
+}
+
+// A folder closed to others is not enough: what other libraries create in it
+// must inherit access for exactly the user and SYSTEM.
+func TestProtectFolderWithoutInheritableEntries(t *testing.T) {
+	for name, sddl := range map[string]string{
+		"nothing inherited": "D:P(A;;FA;;;USER)(A;;FA;;;SY)",
+		"only the user":     "D:P(A;OICI;FA;;;USER)",
+		"only folders":      "D:P(A;CI;FA;;;USER)(A;CI;FA;;;SY)",
+		"read only":         "D:P(A;OICI;FA;;;USER)(A;OICI;FR;;;SY)",
+		"one level":         "D:P(A;OICINP;FA;;;USER)(A;OICINP;FA;;;SY)",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "home")
+			if err := MkdirAll(dir); err != nil {
+				t.Fatal(err)
+			}
+			setAccess(t, dir, sddl)
+			if err := MkdirAll(dir); err != nil {
+				t.Fatal(err)
+			}
+			wantPrivate(t, dir, true)
+			child := filepath.Join(dir, "child")
+			if err := os.WriteFile(child, []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			wantPrivate(t, child, false)
+		})
+	}
+}
+
+// O_EXCL never creates through a link, even one that leads nowhere yet.
+func TestOpenFileExclusiveDoesNotFollowLinks(t *testing.T) {
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "target"), filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := OpenFile(link, os.O_WRONLY|os.O_CREATE|os.O_EXCL); !os.IsExist(err) {
+		t.Fatalf("OpenFile = %v, %v", f, err)
+	}
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("the target was created: %v", err)
+	}
 }

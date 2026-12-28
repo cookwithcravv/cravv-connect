@@ -1,12 +1,19 @@
 package cli
 
 import (
+	"errors"
+	neturl "net/url"
 	"runtime"
 
 	"golang.org/x/sys/windows"
 )
 
+// launchBrowser opens url, which must be the local web UI: ShellExecute would
+// also run a program or open a file it is given.
 func launchBrowser(url string) error {
+	if err := checkLocalURL(url); err != nil {
+		return err
+	}
 	verb, err := windows.UTF16PtrFromString("open")
 	if err != nil {
 		return err
@@ -23,4 +30,12 @@ func launchBrowser(url string) error {
 		defer windows.CoUninitialize()
 	}
 	return windows.ShellExecute(0, verb, file, nil, nil, windows.SW_SHOWNORMAL)
+}
+
+func checkLocalURL(url string) error {
+	u, err := neturl.Parse(url)
+	if err != nil || u.Scheme != "http" || !loopbackHost(u.Hostname()) {
+		return errors.New("not a link to this machine's web UI")
+	}
+	return nil
 }
