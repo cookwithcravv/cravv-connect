@@ -1,7 +1,8 @@
 // Command cravv-winprobe is a throwaway program that a teammate runs on
-// their own PC to answer three questions no build runner can: does Windows
-// Hello show up in front when a background process asks, does Windows accept
-// the account's password from us, and do notifications appear.
+// their own PC to answer questions no build runner can: does Windows Hello
+// show up in front when a background process asks, does Windows accept the
+// account's password from us, do notifications appear, and does the Hello
+// prompt show a long text in full.
 //
 // It writes no file, uses no network, and never prints the password or the
 // user name: everything in the block to copy back goes through describe,
@@ -52,7 +53,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "Please start cravv-winprobe with a double click, or from PowerShell or the Command Prompt.")
 		os.Exit(1)
 	}
-	fmt.Print(`cravv-winprobe: three short checks for cravv-connect on Windows.
+	fmt.Print(`cravv-winprobe: three short checks for cravv-connect on Windows, and
+one optional one.
 
 It writes no file and sends nothing anywhere. It never shows your password or
 your user name. At the end it prints a short result for you to copy back.
@@ -62,6 +64,7 @@ Nothing happens until you press Enter. Press Ctrl+C to stop at any time.
 	checkHello(&r)
 	checkPassword(&r)
 	checkNotification(&r)
+	checkLongPrompts(&r)
 	fmt.Print("\nDone. Please copy everything between the two lines and send it back.\n\n", r.block(), "\nPress Enter to close.")
 	readLine()
 }
@@ -73,9 +76,14 @@ type results struct {
 	before                 string // who had the foreground before the prompt
 	password               string
 	toast, toastSeen       string
+	long                   []string // one line per long prompt; none when skipped
 }
 
 func (r results) block() string {
+	long := " skipped"
+	if len(r.long) > 0 {
+		long = "\n   " + strings.Join(r.long, "\n   ")
+	}
 	return strings.Join([]string{
 		"---------- cravv-winprobe ----------",
 		"Windows: " + r.windows,
@@ -88,6 +96,7 @@ func (r results) block() string {
 		"2. Windows password: " + r.password,
 		"3. Notification: " + r.toast,
 		"   Did a notification appear? " + r.toastSeen,
+		"4. Long prompts:" + long,
 		"------------------------------------",
 		"",
 	}, "\n")
@@ -96,7 +105,7 @@ func (r results) block() string {
 func checkHello(r *results) {
 	r.before, r.front, r.face = "unknown", notAsked, notAsked
 	fmt.Print(`
-Check 1 of 3: Windows Hello (face, fingerprint or PIN)
+Check 1 of 4: Windows Hello (face, fingerprint or PIN)
 After you press Enter, click into another window right away, for example your
 browser, and stay there. After 5 seconds a Windows Hello prompt should appear.
 Approve it, then come back here. If no prompt appears, wait 2 minutes.
@@ -130,7 +139,7 @@ func askInBackground() (before, result string) {
 	// The person just pressed Enter here, so the foreground window is the one
 	// the probe runs in.
 	cmd := exec.CommandContext(ctx, exe, helloChildArg, windowID(windows.GetForegroundWindow()))
-	// No HideWindow: it would also make Windows hide the first window the
+	// No HideWindow: it could also make Windows hide the first window the
 	// copy shows, which is the one that owns the prompt.
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP,
@@ -208,7 +217,7 @@ func helloResult(err error, took time.Duration) string {
 func checkPassword(r *results) {
 	r.password = "skipped"
 	fmt.Print(`
-Check 2 of 3: your Windows password
+Check 2 of 4: your Windows password
 This checks if Windows accepts your password from this program. Type the
 password of your Windows account, NOT your PIN. Nothing shows while you type.
 There is only one try, and a wrong password counts as one failed sign-in. If
@@ -256,7 +265,7 @@ func passwordResult(err error) string {
 func checkNotification(r *results) {
 	r.toast, r.toastSeen = "skipped", notAsked
 	fmt.Print(`
-Check 3 of 3: a notification
+Check 3 of 4: a notification
 Press Enter, then look at the corner of the screen where notifications appear.`)
 	if !readLine() {
 		return
