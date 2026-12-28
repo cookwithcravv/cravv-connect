@@ -269,3 +269,68 @@ func TestClaudeWindowsCmdShim(t *testing.T) {
 		}
 	}
 }
+
+// Without the claude command the MCP entry stays. Windows says so, and how to
+// remove it: the VS Code extension keeps starting the server otherwise.
+func TestClaudeUninstallLeavesTheEntry(t *testing.T) {
+	entry := func(home string) {
+		os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"mcpServers": {"cravv-connect": {"command": "x"}}}`), 0o600)
+	}
+	installed := func(goos string) (*Claude, string) {
+		home := t.TempDir()
+		c := &Claude{Home: home, Run: &claudeCLI{home: home}, LookPath: found, GOOS: goos}
+		if err := c.Install(bg, winBin); err != nil {
+			t.Fatal(err)
+		}
+		return c, home
+	}
+	gone := func(c *Claude) {
+		t.Helper()
+		if _, err := os.Stat(c.skillPath()); c.hooksPresent() || err == nil {
+			t.Error("the hooks or the skill are still there")
+		}
+	}
+
+	c, _ := installed("windows")
+	c.LookPath = missing
+	err := c.Uninstall(bg)
+	var left *EntryLeftError
+	if !errors.As(err, &left) || err.Error() != `the claude command is not on PATH, so the MCP server entry is still there. `+
+		`The hooks, the allow rules and the /cravv skill are removed. To remove the entry, delete the "cravv-connect" part of "mcpServers" in %USERPROFILE%\.claude.json` {
+		t.Errorf("no claude command: %v", err)
+	}
+	gone(c)
+
+	c, home := installed("windows")
+	c.Run = &fakeRunner{fail: map[string]bool{"claude mcp remove": true}}
+	if err := c.Uninstall(bg); !errors.As(err, &left) || !strings.HasPrefix(err.Error(), "the claude command failed, so ") {
+		t.Errorf("a failing claude command: %v", err)
+	}
+	gone(c)
+	os.Remove(filepath.Join(home, ".claude.json"))
+	if err := c.Uninstall(bg); err != nil {
+		t.Errorf("no entry: %v", err)
+	}
+
+	c, home = installed("windows")
+	c.ConfigDir = home
+	c.LookPath = missing
+	if err := c.Uninstall(bg); err == nil || !strings.HasSuffix(err.Error(), " in "+filepath.Join(home, ".claude.json")) {
+		t.Errorf("CLAUDE_CONFIG_DIR: %v", err)
+	}
+
+	// Nothing but the entry, added by hand.
+	home = t.TempDir()
+	entry(home)
+	if err := winClaude(home, missing).Uninstall(bg); !errors.As(err, &left) {
+		t.Errorf("only the entry: %v", err)
+	}
+
+	for _, goos := range []string{"darwin", "linux"} {
+		c, _ := installed(goos)
+		c.LookPath = missing
+		if err := c.Uninstall(bg); err != nil || !c.mcpRegistered() {
+			t.Errorf("%s: %v", goos, err)
+		}
+	}
+}

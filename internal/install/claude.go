@@ -194,19 +194,50 @@ func (c *Claude) manualEntry(bin string, reason error) error {
 	if err != nil {
 		return err
 	}
-	file := `%USERPROFILE%\.claude.json`
+	return &ManualEntryError{Reason: reason, File: c.shownUserConfig(), Entry: strings.TrimSpace(string(entry))}
+}
+
+// shownUserConfig is claudeUserConfig as a Windows user would type it.
+func (c *Claude) shownUserConfig() string {
 	if c.ConfigDir != "" {
-		file = c.claudeUserConfig()
+		return c.claudeUserConfig()
 	}
-	return &ManualEntryError{Reason: reason, File: file, Entry: strings.TrimSpace(string(entry))}
+	return `%USERPROFILE%\.claude.json`
+}
+
+// EntryLeftError reports an uninstall on Windows that removed everything but
+// the MCP server entry, which only the claude command takes out.
+type EntryLeftError struct {
+	Reason string // why the claude command failed
+	File   string // the file the entry is in, as the user would type it
+}
+
+func (e *EntryLeftError) Error() string {
+	return e.Reason + ", so the MCP server entry is still there. The hooks, the allow rules and the /cravv skill are removed. " +
+		"To remove the entry, delete the \"" + ServerName + "\" part of \"mcpServers\" in " + e.File
 }
 
 // Uninstall removes the MCP server, our hook entries, the skill and only
-// the allow rules we added.
+// the allow rules we added. If the MCP server entry stays, that is an
+// *EntryLeftError on Windows, where the VS Code extension alone has no claude
+// command.
 func (c *Claude) Uninstall(ctx context.Context) error {
+	reason := "the claude command is not on PATH"
 	if _, err := c.LookPath("claude"); err == nil {
+		reason = "the claude command failed"
 		_, _ = c.Run.Run(ctx, "claude", "mcp", "remove", "--scope", "user", ServerName)
 	}
+	if err := c.uninstallFiles(); err != nil {
+		return err
+	}
+	if c.windows() && c.mcpRegistered() {
+		return &EntryLeftError{Reason: reason, File: c.shownUserConfig()}
+	}
+	return nil
+}
+
+// uninstallFiles removes what Install writes itself.
+func (c *Claude) uninstallFiles() error {
 	if err := c.removeSkill(); err != nil {
 		return err
 	}

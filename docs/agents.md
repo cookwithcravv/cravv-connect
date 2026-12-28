@@ -151,7 +151,7 @@ both cases setup installs everything else, prints the entry below with your
 path in it, and carries on. Add it to `%USERPROFILE%\.claude.json`; if the
 file already has `mcpServers`, add or replace only the `cravv-connect` part
 in it. `cravv-connect uninstall claude` cannot remove an entry without the
-`claude` command, so delete it by hand then.
+`claude` command. It says so then, and you delete the entry by hand.
 
 ```json
 {
