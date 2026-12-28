@@ -1,5 +1,6 @@
 // Package install sets cravv-connect up inside coding agents (Claude Code,
-// Codex) and as a login service (launchd on macOS, systemd on Linux).
+// Codex) and as a login service (launchd on macOS, systemd on Linux,
+// a sign-in entry on Windows).
 package install
 
 import (

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -129,35 +130,80 @@ func newUninstallCmd(env *Env) *cobra.Command {
 func newDaemonInstallCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "install",
-		Short: "Run the daemon at login (launchd on macOS, systemd on Linux) and start it now",
+		Short: daemonInstallShort(runtime.GOOS),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if env.ServiceSetup == nil {
-				return install.ErrNoServiceManager
-			}
-			bin, err := serviceBinary(env)
-			if err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			if err := env.ServiceSetup.Install(ctx, bin); err != nil {
-				return err
-			}
-			deadline := time.Now().Add(installWait)
-			for !daemonUp(ctx, env) {
-				if time.Now().After(deadline) {
-					return fmt.Errorf("the login service is installed but the daemon did not answer within %s; see %s",
-						installWait, daemonLogHint(env))
-				}
-				time.Sleep(100 * time.Millisecond)
-			}
-			fmt.Fprintln(env.Stdout, "Daemon installed as a login service and started.")
-			if runtime.GOOS == "linux" {
-				fmt.Fprintln(env.Stdout, "On a headless Linux box, run `loginctl enable-linger $USER` so it keeps running after you log out.")
-			}
-			return nil
+			return installDaemon(cmd.Context(), env, runtime.GOOS)
 		},
 	}
+}
+
+func daemonInstallShort(goos string) string {
+	if goos == "windows" {
+		return "Start the daemon when you sign in to Windows, and start it now (not restarted after a crash)"
+	}
+	return "Run the daemon at login (launchd on macOS, systemd on Linux) and start it now"
+}
+
+func installDaemon(ctx context.Context, env *Env, goos string) error {
+	if env.ServiceSetup == nil {
+		return install.ErrNoServiceManager
+	}
+	bin, err := serviceBinary(env)
+	if err != nil {
+		return err
+	}
+	if goos == "windows" {
+		return installAtSignIn(ctx, env, bin)
+	}
+	if err := env.ServiceSetup.Install(ctx, bin); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(installWait)
+	for !daemonUp(ctx, env) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the login service is installed but the daemon did not answer within %s; see %s",
+				installWait, daemonLogHint(env))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	fmt.Fprintln(env.Stdout, "Daemon installed as a login service and started.")
+	if goos == "linux" {
+		fmt.Fprintln(env.Stdout, "On a headless Linux box, run `loginctl enable-linger $USER` so it keeps running after you log out.")
+	}
+	return nil
+}
+
+// startChecker is implemented by a service that cannot start the daemon from
+// everywhere (on Windows, not from SSH).
+type startChecker interface{ CanStart() error }
+
+// installAtSignIn sets up the Windows sign-in entry. That entry only starts
+// the daemon, so a running one (perhaps another version) is stopped here
+// first, and only once the entry is in place.
+func installAtSignIn(ctx context.Context, env *Env, bin string) error {
+	running := daemonUp(ctx, env)
+	if err := env.ServiceSetup.Install(ctx, bin); err != nil {
+		return err
+	}
+	if running {
+		if c, ok := env.ServiceSetup.(startChecker); ok {
+			if err := c.CanStart(); err != nil {
+				return fmt.Errorf("the daemon will start when you sign in to Windows; the one running now was left as it is: %w", err)
+			}
+		}
+		if err := stopDaemon(ctx, env); err != nil {
+			return fmt.Errorf("the daemon will start when you sign in to Windows, but the one running now did not stop: %w", err)
+		}
+	}
+	if !daemonUp(ctx, env) {
+		if err := startDaemon(ctx, env); err != nil {
+			return fmt.Errorf("the daemon will start when you sign in to Windows, but it did not start now: %w", err)
+		}
+	}
+	fmt.Fprintln(env.Stdout, "The daemon is running and will start when you sign in to Windows.")
+	fmt.Fprintln(env.Stdout, "Windows does not restart it after a crash: run `cravv-connect daemon start` if that happens.")
+	return nil
 }
 
 func newDaemonUninstallCmd(env *Env) *cobra.Command {
@@ -166,16 +212,34 @@ func newDaemonUninstallCmd(env *Env) *cobra.Command {
 		Short: "Stop the daemon and remove the login service",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if env.ServiceSetup == nil {
-				return install.ErrNoServiceManager
-			}
-			if err := env.ServiceSetup.Uninstall(cmd.Context()); err != nil {
-				return err
-			}
-			fmt.Fprintln(env.Stdout, "Daemon service removed.")
-			return nil
+			return uninstallDaemon(cmd.Context(), env, runtime.GOOS)
 		},
 	}
+}
+
+func uninstallDaemon(ctx context.Context, env *Env, goos string) error {
+	if env.ServiceSetup == nil {
+		return install.ErrNoServiceManager
+	}
+	if err := env.ServiceSetup.Uninstall(ctx); err != nil {
+		return err
+	}
+	if goos != "windows" {
+		fmt.Fprintln(env.Stdout, "Daemon service removed.")
+		return nil
+	}
+	// Removing the sign-in entry does not stop the daemon it started.
+	fmt.Fprintln(env.Stdout, "The daemon no longer starts when you sign in to Windows.")
+	stopped, err := stopDaemonReport(ctx, env)
+	if err != nil {
+		return err
+	}
+	if stopped {
+		fmt.Fprintln(env.Stdout, "Daemon stopped.")
+	} else {
+		fmt.Fprintln(env.Stdout, "Daemon is not running.")
+	}
+	return nil
 }
 
 // installWait is how long `daemon install` waits for the service's daemon to answer.

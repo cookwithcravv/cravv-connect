@@ -246,7 +246,7 @@ func TestSetupFirstMachine(t *testing.T) {
 	}
 	for _, want := range []string{
 		"\n== Relay ==\n", "\n== This machine ==\nInitialized cravv-connect in ",
-		"\n== Daemon ==\nDaemon installed as a login service and started.\n",
+		"\n== Daemon ==\n" + daemonInstalled,
 		"Connected to the relay https://relay.example.com.\n",
 		"\n== Agents ==\n", "Installed cravv-connect for claude. Restart it so it loads the MCP server.\n",
 		"codex: not found on this machine, skipped.\n",

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/detach"
 	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 	"github.com/cookwithcravv/cravv-connect/internal/relayproto"
 )
@@ -99,7 +100,7 @@ func (realSystem) StartRelay(bin string, args, extraEnv []string, logPath string
 	cmd := exec.Command(bin, args...)
 	cmd.Env = append(os.Environ(), extraEnv...)
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd, err = startDetached(cmd)
+	cmd, err = detach.Start(cmd)
 	if err != nil {
 		return fmt.Errorf("start %s: %w", bin, err)
 	}

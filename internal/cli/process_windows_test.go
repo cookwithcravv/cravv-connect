@@ -10,6 +10,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/cookwithcravv/cravv-connect/internal/detach"
 	"golang.org/x/sys/windows"
 )
 
@@ -27,7 +28,7 @@ func TestProcHelper(t *testing.T) {
 	case "parent":
 		waitForFile(t, filepath.Join(dir, "go"))
 		cmd := helperCmd(dir, "child")
-		if _, err := startDetached(cmd); err != nil {
+		if _, err := detach.Start(cmd); err != nil {
 			t.Fatal(err)
 		}
 		waitForFile(t, filepath.Join(dir, "pid"))
