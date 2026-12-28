@@ -184,6 +184,7 @@ func TestCIWindowsJob(t *testing.T) {
 		`run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"`,
 		"go vet $PACKAGES",
 		"go test $PACKAGES",
+		"go test ./internal/daemon -count=1 -run '^Test(WindowsNotifier|",
 		"GOARCH=amd64 go build",
 		"GOARCH=arm64 go build",
 		"./cmd/cravv-winprobe",
