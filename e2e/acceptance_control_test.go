@@ -111,7 +111,7 @@ func managedRulesOnThePage(t *testing.T, page *UIBrowser, lead *mcpAgent) {
 	// from the chat as the device's offers.
 	folder := offerFolder(t)
 	rule := url.Values{"machine": {"alice"}, "label": {"acc7-rule"}, "folder": {folder}, "permission": {"messages"}, "run_mode": {"read-only"}}
-	wantPage(t, page.Submit("/managed", "/managed/offers/set", rule), "This needs your login password.")
+	wantPage(t, page.Submit("/managed", "/managed/offers/set", rule), needsPassword)
 	rule.Set("password", Password)
 	wantPage(t, page.Submit("/managed", "/managed/offers/set", rule), "Offer acc7-rule to alice: "+folder+" (read-only, messages).")
 	wantPage(t, page.Get("/managed"), "<td>alice</td><td>acc7-rule</td>")

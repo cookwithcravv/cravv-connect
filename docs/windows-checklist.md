@@ -172,7 +172,7 @@ Cancel the Windows Hello prompt to get here, or use a PC without it.
 
 - [ ] The question is "Windows password (not your PIN)", in the terminal and in
       the web UI. On a PC without Windows Hello, a line before it says where to
-      add a PIN.
+      add a PIN, and so do the pages of the web UI that ask for the password.
 - [ ] The Windows password (not the PIN) is accepted. Note the account type.
 - [ ] What you type is not shown.
 - [ ] Press Ctrl+C at the password question, then type something: you can see

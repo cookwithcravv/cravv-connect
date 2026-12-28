@@ -75,6 +75,9 @@ func askLine(ask, answer string) promptStep { return promptStep{ask: ask, answer
 // passwordQuestion is how the CLI starts to ask for the password here.
 var passwordQuestion = map[bool]string{true: "Windows password", false: "Login password"}[runtime.GOOS == "windows"]
 
+// needsPassword is what a web page says here to an action without the password.
+var needsPassword = map[bool]string{true: "This needs your Windows password.", false: "This needs your login password."}[runtime.GOOS == "windows"]
+
 func askPassword(ask, answer string) promptStep {
 	return promptStep{password: true, ask: ask, answer: answer}
 }

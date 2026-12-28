@@ -37,7 +37,7 @@
 {{if .Peers}}<p>{{range .Peers}}<a href="/sessions?machine={{.Alias}}">Show sessions on {{.Alias}}</a> {{end}}</p>{{else}}<p class="muted">No paired devices. Pair one on the Devices page.</p>{{end}}
 {{if .Machine}}
 <h2>{{.Machine}}</h2>
-{{if .Remote}}
+{{if .Remote}}{{if $d.Open}}{{template "nohello" $}}{{end}}
 <div class="table-wrap"><table>
 <thead><tr><th>Session</th><th>State</th><th>Agent</th><th>Ask for a link</th></tr></thead>
 <tbody>

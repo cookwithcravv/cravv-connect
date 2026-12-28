@@ -112,7 +112,10 @@ func (c *countedCaller) Close() error {
 	return c.Caller.Close()
 }
 
-func newUI(t *testing.T, fd *fakeDaemon) *ui {
+// newUI serves the pages of macOS and Linux, on every system.
+func newUI(t *testing.T, fd *fakeDaemon) *ui { return newUIOn(t, fd, "linux") }
+
+func newUIOn(t *testing.T, fd *fakeDaemon, goos string) *ui {
 	t.Helper()
 	clock := fd.clock
 	ctx, cancel := context.WithCancel(context.Background())
@@ -123,7 +126,7 @@ func newUI(t *testing.T, fd *fakeDaemon) *ui {
 		u.pipes.Add(1)
 		return &countedCaller{Caller: c, pipes: &u.pipes}, nil
 	}
-	u.l = NewLauncher(ctx, Options{Clock: clock, Dial: dial, Hello: u.hello.Load})
+	u.l = NewLauncher(ctx, Options{Clock: clock, Dial: dial, Hello: u.hello.Load, GOOS: goos})
 	return u
 }
 

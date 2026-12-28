@@ -23,3 +23,5 @@
 {{end}}
 {{define "password"}}<label class="password">{{passwordLabel}} <input type="password" name="password" autocomplete="off" data-lpignore="true" required></label>{{if .}}
 <button type="submit" name="approve_with" value="hello" class="secondary" formnovalidate>Approve with Windows Hello</button>{{end}}{{end}}
+{{define "nohello"}}{{if .NoHello}}<p class="muted">Windows Hello is not set up or not available here. To set it up, add a PIN in Windows under Settings, Accounts, Sign-in options. On some PCs only the password works.</p>
+{{end}}{{end}}

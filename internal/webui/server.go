@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"runtime"
 	"strconv"
 	"sync"
 	"time"
@@ -32,6 +33,7 @@ type server struct {
 	pages *Registry
 	log   *slog.Logger
 	hello func() bool
+	goos  string // Options.GOOS, never empty
 	// noOffers is Options.NoOffers.
 	noOffers string
 	port     int
@@ -48,12 +50,16 @@ type server struct {
 }
 
 func newServer(o Options, port int) (*server, error) {
-	v, err := loadViews(o.GOOS)
+	goos := o.GOOS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	v, err := loadViews(goos)
 	if err != nil {
 		return nil, err
 	}
 	s := &server{
-		clock: o.Clock, dial: o.Dial, pages: o.Pages, log: o.Logger, hello: o.Hello, noOffers: o.NoOffers, port: port,
+		clock: o.Clock, dial: o.Dial, pages: o.Pages, log: o.Logger, hello: o.Hello, goos: goos, noOffers: o.NoOffers, port: port,
 		cookie: "cravv_ui_" + strconv.Itoa(port),
 		hosts:  [2]string{"127.0.0.1:" + strconv.Itoa(port), "localhost:" + strconv.Itoa(port)},
 		views:  v, last: o.Clock.Now(),
@@ -397,7 +403,7 @@ func (s *server) action(a Action) http.HandlerFunc {
 			return
 		}
 		if err != nil {
-			sess.addFlash(flashError, message(err))
+			sess.addFlash(flashError, message(s.goos, err))
 			http.Redirect(w, r, a.Back, http.StatusSeeOther)
 			return
 		}

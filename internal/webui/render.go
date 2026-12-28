@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
-	"runtime"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
@@ -48,9 +47,6 @@ func passwordLabel(goos string) string {
 }
 
 func loadViews(goos string) (*views, error) {
-	if goos == "" {
-		goos = runtime.GOOS
-	}
 	label := template.FuncMap{"passwordLabel": func() string { return passwordLabel(goos) }}
 	base, err := template.New("layout.html").Funcs(funcs).Funcs(label).ParseFS(assets, "assets/templates/layout.html")
 	if err != nil {
@@ -88,7 +84,10 @@ type view struct {
 	Error string
 	CSRF  string
 	Hello bool // Windows Hello can approve password actions
-	Data  any
+	// NoHello is set on Windows when it cannot; pages that ask for the password
+	// then say how to change that.
+	NoHello bool
+	Data    any
 }
 
 // render writes a page, or a plain 500 if the template fails.
@@ -99,11 +98,12 @@ func (s *server) render(w http.ResponseWriter, rq *Request, current, title, tmpl
 		return
 	}
 	v := view{Title: title, Flash: rq.sess.takeFlashes(), CSRF: rq.sess.csrfToken(), Hello: s.hello(), Data: data}
+	v.NoHello = s.goos == "windows" && !v.Hello
 	for _, p := range s.pages.Pages() {
 		v.Nav = append(v.Nav, navItem{Path: p.Path, Title: p.Title, Current: p.Path == current})
 	}
 	if loadErr != nil {
-		v.Error = message(loadErr)
+		v.Error = message(s.goos, loadErr)
 	}
 	var buf bytes.Buffer
 	if err := t.ExecuteTemplate(&buf, "layout", v); err != nil {
@@ -116,16 +116,27 @@ func (s *server) render(w http.ResponseWriter, rq *Request, current, title, tmpl
 }
 
 // message is the text shown for an error. Daemon errors keep their own
-// wording (they name what to do); the password ones are reworded for a page.
-func message(err error) string {
+// wording (they name what to do); the password ones are reworded for a page on
+// the system goos.
+func message(goos string, err error) string {
+	password := "login password"
+	if goos == "windows" {
+		password = "Windows password"
+	}
 	switch {
 	case errors.Is(err, core.ErrBadPassword):
+		if goos == "windows" {
+			// The page cannot know how many came before, so this has to be true
+			// before the last try and after it.
+			n, lock := auth.LimitsOn(goos)
+			return fmt.Sprintf("Incorrect password. After %d wrong passwords in a row, no password is accepted for %d minutes.", n, int(lock.Minutes()))
+		}
 		return "Incorrect password."
 	case errors.Is(err, core.ErrLocked):
-		_, lock := auth.Limits()
+		_, lock := auth.LimitsOn(goos)
 		return fmt.Sprintf("Too many wrong passwords. Password actions are locked for %d minutes.", int(lock.Minutes()))
 	case errors.Is(err, core.ErrAuthRequired):
-		return "This needs your login password."
+		return "This needs your " + password + "."
 	case errors.Is(err, core.ErrKilled):
 		return "The kill switch is on. Resume on the Status page first."
 	case errors.Is(err, ipc.ErrClosed):
@@ -133,14 +144,14 @@ func message(err error) string {
 	case errors.Is(err, errHelloEnded):
 		return "This approval ended. Start again."
 	case ipc.IsKind(err, ipc.KindHelloCancelled):
-		return "The Windows Hello prompt was not approved. Try again, or use your login password."
+		return "The Windows Hello prompt was not approved. Try again, or use your " + password + "."
 	case ipc.IsKind(err, ipc.KindHelloBusy):
 		return "Another Windows Hello prompt is open or was just closed. If a Windows Hello prompt is open now, cancel it. It is not yours. " +
-			"Then wait a few seconds and try again, or use your login password."
+			"Then wait a few seconds and try again, or use your " + password + "."
 	case ipc.IsKind(err, ipc.KindHelloBlocked):
-		return "Too many Windows Hello prompts were not approved. Use your login password, or try again in 15 minutes."
+		return "Too many Windows Hello prompts were not approved. Use your " + password + ", or try again in 15 minutes."
 	case ipc.IsKind(err, ipc.KindHelloUnavailable):
-		return "Windows Hello is not available. Use your login password."
+		return "Windows Hello is not available. Use your " + password + "."
 	case ipc.IsKind(err, ipc.KindHelloTooLong):
 		var refused *helloRefused
 		method := ""

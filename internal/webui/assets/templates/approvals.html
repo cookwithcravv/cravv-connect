@@ -1,4 +1,4 @@
-{{define "content"}}{{$csrf := .CSRF}}{{$hello := .Hello}}{{with .Data}}{{$d := .}}
+{{define "content"}}{{$csrf := .CSRF}}{{$hello := .Hello}}{{with .Data}}{{$d := .}}{{if or .Requests .TasksLocked .Tasks}}{{template "nohello" $}}{{end}}
 <section>
 <h2>Link requests</h2>
 {{if .Requests}}

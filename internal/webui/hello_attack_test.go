@@ -40,7 +40,7 @@ func TestHelloFinishAfterAPasswordStart(t *testing.T) {
 			form := helloForm(t, r, "/devices/pair/finish")
 			form.Set("alias", "evil")
 			p.answer <- nil
-			wantContains(t, b.post("/devices", "/devices/pair/finish", form).body, "This needs your login password.")
+			wantContains(t, b.post("/devices", "/devices/pair/finish", form).body, "This needs your Windows password.")
 			if finalized() != 0 {
 				t.Fatal("finished with a name nobody approved")
 			}

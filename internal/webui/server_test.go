@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cookwithcravv/cravv-connect/internal/auth"
+	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 )
 
@@ -329,12 +329,11 @@ func TestNoUnlockOutlivesTheRequest(t *testing.T) {
 		t.Fatal("resumed without the password right after a password action")
 	}
 
-	_, lock := auth.Limits() // 30 minutes on Windows, else 15
 	for range 4 {
 		a.follow("/status", "/status/resume", url.Values{"password": {"nope"}})
 	}
 	wantContains(t, a.follow("/status", "/status/resume", url.Values{"password": {"pw"}}).body,
-		fmt.Sprintf("Too many wrong passwords. Password actions are locked for %d minutes.", lock/time.Minute))
+		fmt.Sprintf("Too many wrong passwords. Password actions are locked for %d minutes.", core.LockoutDuration/time.Minute))
 }
 
 // A cookie replayed from another client (another local process that read

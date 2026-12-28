@@ -131,7 +131,7 @@ func TestWebUIConnectAndAccept(t *testing.T) {
 	wantPage(t, ua.Get("/sessions?machine=bob"), "<h2>bob</h2>", `name="remote" value="trainer"`, "purpose: trainer work")
 
 	form := url.Values{"session": {"lead"}, "machine": {"bob"}, "remote": {"trainer"}, "permission": {"tasks-ask"}, "note": {"from the web UI"}}
-	wantPage(t, ua.Submit("/sessions?machine=bob", "/sessions/connect", form), "This needs your login password.")
+	wantPage(t, ua.Submit("/sessions?machine=bob", "/sessions/connect", form), needsPassword)
 	if len(a.AllLinks()) != 0 {
 		t.Fatal("a link was requested without the password")
 	}
@@ -143,7 +143,7 @@ func TestWebUIConnectAndAccept(t *testing.T) {
 	wantPage(t, ub.Get("/approvals"), "<strong>alice/lead</strong> asks to link with your session <strong>trainer</strong> and asks for <strong>tasks-ask</strong>.",
 		"note: from the web UI")
 	accept := url.Values{"link": {num}, "permission": {"messages"}}
-	wantPage(t, ub.Submit("/approvals", "/approvals/link/accept", accept), "This needs your login password.")
+	wantPage(t, ub.Submit("/approvals", "/approvals/link/accept", accept), needsPassword)
 	accept.Set("password", Password)
 	wantPage(t, ub.Submit("/approvals", "/approvals/link/accept", accept), "Accepted link "+num+": alice/lead may now use messages.")
 

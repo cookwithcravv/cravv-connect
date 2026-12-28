@@ -111,7 +111,7 @@ func helloForm(t *testing.T, r resp, action string) url.Values {
 
 func helloUI(t *testing.T, fd *fakeDaemon) (*ui, *person) {
 	p := withHello(fd)
-	u := newUI(t, fd)
+	u := newUIOn(t, fd, "windows")
 	u.hello.Store(true)
 	return u, p
 }
@@ -159,7 +159,7 @@ func TestTasksWithHello(t *testing.T) {
 
 	// Approving needs its own.
 	approve := url.Values{"task_id": {"T1"}, "decision": {"approve"}}
-	wantContains(t, b.follow("/approvals", "/approvals/task", approve).body, "This needs your login password.")
+	wantContains(t, b.follow("/approvals", "/approvals/task", approve).body, "This needs your Windows password.")
 	approve.Set("approve_with", "hello")
 	form = helloForm(t, b.post("/approvals", "/approvals/task", approve), "/approvals/task")
 	p.answer <- nil
@@ -177,7 +177,7 @@ func TestTasksWithHello(t *testing.T) {
 	if n := u.pipes.Load(); n != 1 {
 		t.Fatalf("%d daemon connections after 10 minutes", n)
 	}
-	wantContains(t, b.follow("/approvals", "/approvals/task", url.Values{"task_id": {"T1"}, "decision": {"deny"}}).body, "This needs your login password.")
+	wantContains(t, b.follow("/approvals", "/approvals/task", url.Values{"task_id": {"T1"}, "decision": {"deny"}}).body, "This needs your Windows password.")
 }
 
 // What the second form says is not trusted: the grant is for what was shown.
@@ -189,7 +189,7 @@ func TestHelloFormCannotChangeTheCall(t *testing.T) {
 	form := helloForm(t, b.post("/approvals", "/approvals/task", start), "/approvals/task")
 	form.Set("task_id", "T2")
 	p.answer <- nil
-	wantContains(t, b.follow("/approvals", "/approvals/task", form).body, "This needs your login password.")
+	wantContains(t, b.follow("/approvals", "/approvals/task", form).body, "This needs your Windows password.")
 	if got := fd.called(ipc.MethodApprovalsDecide); len(got) != 0 {
 		t.Fatalf("decide calls %v", got)
 	}
@@ -231,7 +231,7 @@ func TestHelloConnectionCloses(t *testing.T) {
 
 	form = start()
 	p.answer <- hello.ErrCancelled
-	wantContains(t, b.follow("/approvals", "/approvals/tasks", form).body, "The Windows Hello prompt was not approved. Try again, or use your login password.")
+	wantContains(t, b.follow("/approvals", "/approvals/tasks", form).body, "The Windows Hello prompt was not approved. Try again, or use your Windows password.")
 	pipes(1, "after a cancelled prompt")
 
 	start()
@@ -299,10 +299,10 @@ func TestManagedPageWithoutOffers(t *testing.T) {
 }
 
 func TestLockedMessageNamesTheRealTime(t *testing.T) {
-	if got := message(core.ErrLocked); !strings.Contains(got, "minutes") {
+	if got := message("windows", core.ErrLocked); !strings.Contains(got, "30 minutes") {
 		t.Fatal(got)
 	}
-	if got := message(errors.Join(errHelloEnded)); got != "This approval ended. Start again." {
+	if got := message("windows", errors.Join(errHelloEnded)); got != "This approval ended. Start again." {
 		t.Fatal(got)
 	}
 }
@@ -310,7 +310,7 @@ func TestLockedMessageNamesTheRealTime(t *testing.T) {
 // Every action's error goes through message.
 func TestHelloMessages(t *testing.T) {
 	const notYours = "If a Windows Hello prompt is open now, cancel it. It is not yours."
-	if got := message(&ipc.RemoteError{Kind: ipc.KindHelloBusy}); !strings.Contains(got, notYours) {
+	if got := message("windows", &ipc.RemoteError{Kind: ipc.KindHelloBusy}); !strings.Contains(got, notYours) {
 		t.Errorf("busy: %q", got)
 	}
 	for method, want := range map[string]string{
@@ -321,7 +321,7 @@ func TestHelloMessages(t *testing.T) {
 	} {
 		// The way an action's error comes to the page.
 		h := &helloConn{Caller: refusing{&ipc.RemoteError{Kind: ipc.KindHelloTooLong}}, rq: &Request{}}
-		got := message(h.Call(context.Background(), method, nil, nil))
+		got := message("windows", h.Call(context.Background(), method, nil, nil))
 		if !strings.Contains(got, want) || !strings.Contains(got, "Windows password") || method != ipc.MethodApprovalsDecide && strings.Contains(got, "Approvals page") {
 			t.Errorf("%s: %q", method, got)
 		}
