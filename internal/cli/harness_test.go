@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -150,7 +151,7 @@ func (fd *fakeDaemon) env(p *fakePrompter, stdin string) (*Env, *bytes.Buffer, *
 			return config.Paths{Home: fd.home, Config: filepath.Join(fd.home, "config.toml"), DB: filepath.Join(fd.home, "store.db"),
 				Socket: fd.sock, Log: filepath.Join(fd.home, "daemon.log")}, nil
 		},
-		Getwd:    func() (string, error) { return "/work/glow-v2", nil },
+		Getwd:    func() (string, error) { return abs("/work/glow-v2"), nil },
 		Hostname: func() (string, error) { return "Alice's MacBook", nil },
 		OpenSettings: func(string) (store.SettingsStore, func() error, error) {
 			return nil, nil, errors.New("not used")
@@ -172,3 +173,15 @@ func (fd *fakeDaemon) runStdin(p *fakePrompter, stdin string, args ...string) ru
 	code := Main(args, env)
 	return run{code: code, stdout: out.String(), stderr: errb.String(), prompt: p}
 }
+
+// abs makes the Unix-style path p absolute on this system: C:\work\proj for
+// /work/proj on Windows.
+func abs(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
+}
+
+// absJSON is abs(p) as it appears inside a JSON string.
+func absJSON(p string) string { return strings.ReplaceAll(abs(p), `\`, `\\`) }

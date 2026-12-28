@@ -126,10 +126,10 @@ func shareAndListen(t *testing.T, n *Node, m *mcpAgent, args map[string]any) (st
 		WakeToken string `json:"wake_token"`
 	}
 	m.decode("session_share", args, &out)
-	file, ok := strings.CutPrefix(out.Listener, "cravv-connect listen --wake-file ")
-	if !ok || out.WakeToken != "" {
+	if out.WakeToken != "" {
 		t.Fatalf("share returned %+v", out)
 	}
+	file := wakeFile(t, out.Listener)
 	return file, n.listenFile(file)
 }
 

@@ -522,6 +522,7 @@ func TestShareWritesAPrivateWakeFile(t *testing.T) {
 	}
 	prefix := "'/opt/my tools/cravv-connect' listen --wake-file "
 	path, ok := strings.CutPrefix(out.Listener, prefix)
+	path = strings.Trim(path, "'") // quoted when it has \ or ~, as on Windows
 	if !ok || filepath.Dir(path) != dir {
 		t.Fatalf("listener %q", out.Listener)
 	}

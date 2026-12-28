@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +61,7 @@ func (h *harness) session(t *testing.T) *ipc.Client {
 	t.Helper()
 	c := h.dial(t)
 	var r ipc.SessionRegisterResult
-	if err := c.Call(context.Background(), ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "claude", ProjectDir: "/work/proj", PID: 42}, &r); err != nil {
+	if err := c.Call(context.Background(), ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "claude", ProjectDir: abs("/work/proj"), PID: 42}, &r); err != nil {
 		t.Fatal(err)
 	}
 	if r.Name != "claude@proj" {
@@ -179,13 +181,13 @@ func TestSessionRegisterValidation(t *testing.T) {
 	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "x", ProjectDir: "rel"}, nil); !errors.Is(err, ipc.ErrBadRequest) {
 		t.Fatalf("relative dir: %v", err)
 	}
-	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{ProjectDir: "/p"}, nil); err != nil {
+	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{ProjectDir: abs("/p")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if h.w.lastCall() != "register agent /p" {
 		t.Fatalf("empty agent not defaulted: %q", h.w.lastCall())
 	}
-	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "y", ProjectDir: "/p"}, nil); !errors.Is(err, ipc.ErrBadRequest) {
+	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "y", ProjectDir: abs("/p")}, nil); !errors.Is(err, ipc.ErrBadRequest) {
 		t.Fatalf("second register on one connection: %v", err)
 	}
 }
@@ -365,7 +367,7 @@ func TestTaskMethods(t *testing.T) {
 	if err := c.Call(bg, ipc.MethodTaskCreate, ipc.TaskCreateParams{Link: 2, Instructions: "go"}, &cr); err != nil || cr.TaskID != "T1" {
 		t.Fatalf("create: %v", err)
 	}
-	if h.w.lastSession != "S1" || h.w.lastProject != "/work/proj" || h.w.lastCall() != "task 2 go" {
+	if h.w.lastSession != "S1" || h.w.lastProject != abs("/work/proj") || h.w.lastCall() != "task 2 go" {
 		t.Fatalf("create got %q %q %q", h.w.lastSession, h.w.lastProject, h.w.lastCall())
 	}
 	if err := c.Call(bg, ipc.MethodTaskCreate, ipc.TaskCreateParams{Instructions: "go"}, nil); !errors.Is(err, ipc.ErrBadRequest) {
@@ -441,7 +443,7 @@ func TestFilesAndControl(t *testing.T) {
 	if err := c.Call(bg, ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: "rel/dir"}, nil); !errors.Is(err, ipc.ErrBadRequest) {
 		t.Fatalf("relative allow-path: %v", err)
 	}
-	if err := c.Call(bg, ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: "/data/x/../shared"}, nil); err != nil || h.w.lastCall() != "allow /data/shared" {
+	if err := c.Call(bg, ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: abs("/data/x/../shared")}, nil); err != nil || h.w.lastCall() != "allow "+abs("/data/shared") {
 		t.Fatalf("allow-path: %v %q", err, h.w.lastCall())
 	}
 	if err := c.Call(bg, ipc.MethodPeerAlias, ipc.PeerAliasParams{Alias: "gpu-box", NewAlias: "GPU"}, nil); !errors.Is(err, ipc.ErrBadRequest) {
@@ -457,7 +459,7 @@ func TestHookCounts(t *testing.T) {
 	h.w.notice, h.w.pending = "cravv-connect: 2 new messages on link 1 from gpu-box. Call check_inbox.", 2
 	c := h.dial(t)
 	var r ipc.HookCountsResult
-	q := ipc.HookCountsParams{Cwd: "/work/proj", SessionID: "chat-1", Event: "Stop", StopHookActive: true}
+	q := ipc.HookCountsParams{Cwd: abs("/work/proj"), SessionID: "chat-1", Event: "Stop", StopHookActive: true}
 	if err := c.Call(bg, ipc.MethodHookCounts, q, &r); err != nil {
 		t.Fatal(err)
 	}
@@ -540,4 +542,13 @@ func TestFileViewsNeverCarryKeys(t *testing.T) {
 			t.Fatalf("files.list leaked key material %q: %s", leak, raw)
 		}
 	}
+}
+
+// abs makes the Unix-style path p absolute on this system: C:\work\proj for
+// /work/proj on Windows.
+func abs(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
 }

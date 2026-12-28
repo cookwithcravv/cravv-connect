@@ -59,7 +59,7 @@ func TestHookOutputs(t *testing.T) {
 func TestHookFallsBackToWorkingDirAndIsSilentOnFailure(t *testing.T) {
 	var got ipc.HookCountsParams
 	fd := hookDaemon(t, ipc.HookCountsResult{}, &got)
-	if r := fd.runStdin(nil, "not json", "hook"); r.code != 0 || r.stdout != "" || got.Cwd != "/work/glow-v2" {
+	if r := fd.runStdin(nil, "not json", "hook"); r.code != 0 || r.stdout != "" || got.Cwd != abs("/work/glow-v2") {
 		t.Fatalf("%d %q cwd %q", r.code, r.stdout, got.Cwd)
 	}
 	down := newFakeDaemon(t) // never started

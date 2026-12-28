@@ -8,11 +8,11 @@ import (
 )
 
 func TestMCPProjectDir(t *testing.T) {
-	env := &Env{Getwd: func() (string, error) { return "/work/glow-v2", nil }}
-	if d, _ := mcpProjectDir(env, ""); d != "/work/glow-v2" {
+	env := &Env{Getwd: func() (string, error) { return abs("/work/glow-v2"), nil }}
+	if d, _ := mcpProjectDir(env, ""); d != abs("/work/glow-v2") {
 		t.Fatal(d)
 	}
-	if d, _ := mcpProjectDir(env, "/srv/app/../api"); d != "/srv/api" {
+	if d, _ := mcpProjectDir(env, abs("/srv/app/../api")); d != abs("/srv/api") {
 		t.Fatal(d)
 	}
 }

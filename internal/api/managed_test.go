@@ -27,7 +27,7 @@ func (f *fManagedPorts) record(s string) {
 
 func (f *fManagedPorts) List(_ context.Context, machine string) ([]ipc.OfferView, error) {
 	f.record("offers.list " + machine)
-	return []ipc.OfferView{{Machine: "mac", Label: "trainer", Folder: "/srv/proj", Permission: "tasks-auto", RunMode: "shell"}}, nil
+	return []ipc.OfferView{{Machine: "mac", Label: "trainer", Folder: abs("/srv/proj"), Permission: "tasks-auto", RunMode: "shell"}}, nil
 }
 
 func (f *fManagedPorts) Set(_ context.Context, p ipc.OfferSetParams, unlocked bool) (ipc.OfferView, error) {
@@ -57,7 +57,7 @@ func (f fManaged) Open(_ context.Context, name string) (ipc.ManagedOpenResult, f
 		return ipc.ManagedOpenResult{}, nil, core.ErrNotFound
 	}
 	f.record("open " + name)
-	return ipc.ManagedOpenResult{Name: name, Folder: "/srv/proj", Command: []string{"claude", "--resume", "u-1"}},
+	return ipc.ManagedOpenResult{Name: name, Folder: abs("/srv/proj"), Command: []string{"claude", "--resume", "u-1"}},
 		func() { f.released <- name }, nil
 }
 
@@ -74,7 +74,7 @@ func (f *fManagedPorts) Bind(_ context.Context, token string, conn uint64) (RunB
 	f.lw.mu.Lock()
 	f.lw.bound["S-run"] = conn
 	f.lw.mu.Unlock()
-	return RunBinding{ID: "S-run", Folder: "/srv/managed", View: ipc.SharedSessionView{Name: "trainer-ab12", Kind: "managed", State: "open"}}, nil
+	return RunBinding{ID: "S-run", Folder: abs("/srv/managed"), View: ipc.SharedSessionView{Name: "trainer-ab12", Kind: "managed", State: "open"}}, nil
 }
 
 func managedServer(t *testing.T) (*world, *fManagedPorts, func() *ipc.Client) {
@@ -94,7 +94,7 @@ func managedServer(t *testing.T) (*world, *fManagedPorts, func() *ipc.Client) {
 
 func register(t *testing.T, c *ipc.Client) {
 	t.Helper()
-	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "claude", ProjectDir: "/srv/proj"}, nil); err != nil {
+	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "claude", ProjectDir: abs("/srv/proj")}, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -131,7 +131,7 @@ func TestRunBindScopesTheConnection(t *testing.T) {
 		{ipc.MethodLinkConnect, ipc.LinkConnectParams{Target: "mac/lead", Permission: "tasks-auto"}},
 		{ipc.MethodLinkDecide, ipc.LinkDecideParams{Link: 1, Accept: true}},
 		{ipc.MethodAuthUnlock, ipc.UnlockParams{Password: "hunter2"}},
-		{ipc.MethodOffersSet, ipc.OfferSetParams{Machine: "mac", Label: "x", Folder: "/srv", Permission: "tasks-auto"}},
+		{ipc.MethodOffersSet, ipc.OfferSetParams{Machine: "mac", Label: "x", Folder: abs("/srv"), Permission: "tasks-auto"}},
 		{ipc.MethodManagedClose, ipc.ManagedNameParams{Name: "trainer-ab12"}},
 		{ipc.MethodKill, nil},
 		{ipc.MethodPeerPause, ipc.AliasParams{Alias: "mac"}},
@@ -155,7 +155,7 @@ func TestRunBindScopesTheConnection(t *testing.T) {
 func TestOfferMethodsNeedTheOwnerAndThePassword(t *testing.T) {
 	_, f, dial := managedServer(t)
 	c := dial()
-	set := ipc.OfferSetParams{Machine: "mac", Label: "trainer", Folder: "/srv/proj", Permission: "tasks-auto", RunMode: "shell", ShellConfirm: "shell"}
+	set := ipc.OfferSetParams{Machine: "mac", Label: "trainer", Folder: abs("/srv/proj"), Permission: "tasks-auto", RunMode: "shell", ShellConfirm: "shell"}
 	if err := c.Call(bg, ipc.MethodOffersSet, set, nil); !errors.Is(err, core.ErrAuthRequired) {
 		t.Fatalf("set without the password: %v", err)
 	}
@@ -217,7 +217,7 @@ func TestManagedOpenHoldsUntilTheConnectionEnds(t *testing.T) {
 	if err := c.Call(bg, ipc.MethodManagedOpen, ipc.ManagedNameParams{Name: "trainer-ab12"}, &r); err != nil {
 		t.Fatal(err)
 	}
-	if r.Folder != "/srv/proj" || len(r.Command) != 3 || r.Command[0] != "claude" {
+	if r.Folder != abs("/srv/proj") || len(r.Command) != 3 || r.Command[0] != "claude" {
 		t.Fatalf("open %+v", r)
 	}
 	var list ipc.ManagedListResult

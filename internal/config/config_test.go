@@ -65,8 +65,11 @@ func TestLoadMissingFileGivesDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantPAM := "login"
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		wantPAM = "chkpasswd"
+	case "windows":
+		wantPAM = "windows"
 	}
 	if c.PeerQuota != core.DefaultPeerQuota || c.PAMService != wantPAM || c.RelayURL != "" || c.DeviceName == "" {
 		t.Fatalf("defaults = %+v", c)

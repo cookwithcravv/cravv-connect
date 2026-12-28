@@ -231,8 +231,8 @@ func TestAllowPathMakesAbsolute(t *testing.T) {
 	fd := newFakeDaemon(t)
 	fd.reply(ipc.MethodAllowPathAdd, ipc.GateUnlock, nil)
 	fd.start()
-	r := fd.run(&fakePrompter{passwords: []string{"pw"}}, "allow-path", "/data/shared/../models")
-	if r.code != 0 || fd.params(ipc.MethodAllowPathAdd) != `{"path":"/data/models"}` {
+	r := fd.run(&fakePrompter{passwords: []string{"pw"}}, "allow-path", abs("/data/shared/../models"))
+	if r.code != 0 || fd.params(ipc.MethodAllowPathAdd) != `{"path":"`+absJSON("/data/models")+`"}` {
 		t.Fatalf("%d %s %s", r.code, fd.params(ipc.MethodAllowPathAdd), r.stderr)
 	}
 }

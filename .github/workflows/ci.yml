@@ -47,9 +47,9 @@ jobs:
         run: CGO_ENABLED=0 go test ./... -count=1 -timeout 20m
       # Some checks need a right or a kind of disk the runner may lack: show
       # which ones ran.
-      - name: Windows file rules, one by one
+      - name: Windows file, pipe and console tests, one by one
         if: runner.os == 'Windows'
-        run: CGO_ENABLED=0 go test ./internal/pathguard ./internal/privfile ./internal/ipc -count=1 -v
+        run: CGO_ENABLED=0 go test ./internal/pathguard ./internal/privfile ./internal/ipc ./internal/install ./internal/cli -count=1 -v
       - name: Build without cgo
         run: CGO_ENABLED=0 go build ./...
       - name: Vet and build for Windows on ARM

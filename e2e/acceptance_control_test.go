@@ -250,7 +250,7 @@ func TestAcceptance_8_SecurityHolds(t *testing.T) {
 
 		// The listener's command line names a file, never a token; the
 		// file is the user's alone.
-		file := strings.TrimPrefix(listener, "cravv-connect listen --wake-file ")
+		file := wakeFile(t, listener)
 		token, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

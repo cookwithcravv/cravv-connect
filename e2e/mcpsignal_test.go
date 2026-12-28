@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -50,10 +49,7 @@ func mcpWithWakeFile(t *testing.T, bin string) (*exec.Cmd, *mcp.ClientSession, s
 	if err := json.Unmarshal([]byte(res.Content[0].(*mcp.TextContent).Text), &out); err != nil {
 		t.Fatal(err)
 	}
-	_, file, ok := strings.Cut(out.Listener, " listen --wake-file ")
-	if !ok {
-		t.Fatalf("listener %q", out.Listener)
-	}
+	file := wakeFile(t, out.Listener)
 	if _, err := os.Stat(file); err != nil {
 		t.Fatalf("no wake file after share: %v", err)
 	}

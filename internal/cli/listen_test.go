@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 )
 
 const testWake = "wake-token-abc"
@@ -62,17 +64,21 @@ func TestListenWakeFileMustBePrivate(t *testing.T) {
 	fd := listenDaemon(t, ipc.ListenResult{Unread: 1, Pending: []ipc.PendingCount{{Link: 1, Machine: "mac", Kind: "message", Count: 1}}}, nil)
 	dir := t.TempDir()
 	good := filepath.Join(dir, "wake")
-	if err := os.WriteFile(good, []byte(testWake+"\n"), 0o600); err != nil {
+	if err := privfile.WriteFile(good, []byte(testWake+"\n")); err != nil {
 		t.Fatal(err)
 	}
 	if r := fd.run(nil, "listen", "--wake-file", good); r.code != 0 || !strings.Contains(r.stdout, "1 new message on link 1 from mac") {
 		t.Fatalf("private file: %d %q", r.code, r.stdout)
 	}
+	want := "must be 0600"
+	if runtime.GOOS == "windows" {
+		want = "can be read by other users"
+	}
 	open := filepath.Join(dir, "open")
 	if err := os.WriteFile(open, []byte(testWake), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if r := fd.run(nil, "listen", "--wake-file", open); r.code != 1 || !strings.Contains(r.stdout, "must be 0600") {
+	if r := fd.run(nil, "listen", "--wake-file", open); r.code != 1 || !strings.Contains(r.stdout, want) {
 		t.Fatalf("readable file: %d %q", r.code, r.stdout)
 	}
 	link := filepath.Join(dir, "link")

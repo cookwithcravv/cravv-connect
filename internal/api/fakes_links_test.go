@@ -84,7 +84,7 @@ func (f fShared) Reattach(_ context.Context, conn uint64, token, agent, dir stri
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for id := range f.bound {
-		if token == "reattach-"+id && agent == "claude" && dir == "/work/proj" {
+		if token == "reattach-"+id && agent == "claude" && dir == abs("/work/proj") {
 			f.bound[id] = conn
 			return id, ipc.SharedSessionView{Name: id, State: "open"}, nil
 		}

@@ -57,14 +57,14 @@ func TestOffersSetConfirmsShellAndAsksForThePassword(t *testing.T) {
 		t.Fatalf("code %d %q %q", r.code, r.stdout, r.stderr)
 	}
 	if !strings.Contains(r.stdout, shellWarning) || !strings.Contains(r.stdout, "including talking to the local cravv-connect daemon without a token, reading ~/.cravv-connect, and editing your ~/.claude settings") ||
-		!strings.Contains(r.stdout, "Offer trainer to mac: /work/glow-v2/train (shell, tasks-auto).") ||
+		!strings.Contains(r.stdout, "Offer trainer to mac: "+abs("/work/glow-v2/train")+" (shell, tasks-auto).") ||
 		!strings.Contains(r.stdout, "new:trainer") {
 		t.Fatalf("stdout %q", r.stdout)
 	}
 	if !slices.Equal(p.asked, []string{"line: Type shell to confirm", "password: " + passwordPrompt}) {
 		t.Fatalf("asked %q", p.asked)
 	}
-	want := `{"machine":"mac","label":"trainer","folder":"/work/glow-v2/train","permission":"tasks-auto","run_mode":"shell","shell_confirm":"shell","run_timeout_s":7200,"runs_per_hour":5}`
+	want := `{"machine":"mac","label":"trainer","folder":"` + absJSON("/work/glow-v2/train") + `","permission":"tasks-auto","run_mode":"shell","shell_confirm":"shell","run_timeout_s":7200,"runs_per_hour":5}`
 	if got := fd.params(ipc.MethodOffersSet); got != want {
 		t.Fatalf("params %s\nwant %s", got, want)
 	}
@@ -83,7 +83,7 @@ func TestOffersSetForce(t *testing.T) {
 	})
 	fd.start()
 	r := fd.run(&fakePrompter{passwords: []string{"pw"}}, "offers", "set", "mac", "trainer", "--folder", "train", "--permission", "messages", "--force")
-	if r.code != 0 || fd.params(ipc.MethodOffersSet) != `{"machine":"mac","label":"trainer","folder":"/work/glow-v2/train","permission":"messages","run_mode":"read-only","force":true}` {
+	if r.code != 0 || fd.params(ipc.MethodOffersSet) != `{"machine":"mac","label":"trainer","folder":"`+absJSON("/work/glow-v2/train")+`","permission":"messages","run_mode":"read-only","force":true}` {
 		t.Fatalf("code %d %q params %s", r.code, r.stderr, fd.params(ipc.MethodOffersSet))
 	}
 }

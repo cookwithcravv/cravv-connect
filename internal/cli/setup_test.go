@@ -314,7 +314,7 @@ func TestSetupStartsLANRelay(t *testing.T) {
 		t.Fatalf("started %v", r.sys.started)
 	}
 	s := r.sys.started[0]
-	if s.bin != "/usr/local/bin/cravv-relay" || !slices.Equal(s.args, []string{"-addr", "0.0.0.0:8787", "-origin", "http://alices-mac.local:8787"}) {
+	if s.bin != filepath.FromSlash("/usr/local/bin/cravv-relay") || !slices.Equal(s.args, []string{"-addr", "0.0.0.0:8787", "-origin", "http://alices-mac.local:8787"}) {
 		t.Fatalf("started %s %q", s.bin, s.args)
 	}
 	token, ok := strings.CutPrefix(strings.Join(s.env, ""), "CRAVV_RELAY_ADMIN_TOKEN=")
@@ -403,7 +403,7 @@ func TestSetupLANRelayProblems(t *testing.T) {
 	r.sys.resolves = map[string][]string{"mac.local": {"192.168.1.10"}}
 	r.sys.startErr = &fs.PathError{Op: "fork/exec", Path: "/usr/local/bin/cravv-relay", Err: fs.ErrNotExist}
 	r.prompt.lines = []string{""}
-	if code := r.run(); code != 1 || r.errb.String() != "error: cravv-relay was not found next to cravv-connect (/usr/local/bin/cravv-relay); install it from the release archive, or enter a relay URL\n" {
+	if code := r.run(); code != 1 || r.errb.String() != "error: cravv-relay was not found next to cravv-connect ("+filepath.FromSlash("/usr/local/bin/cravv-relay")+"); install it from the release archive, or enter a relay URL\n" {
 		t.Fatalf("missing binary: %d %q", code, r.errb.String())
 	}
 	r.notConfigured(t)
