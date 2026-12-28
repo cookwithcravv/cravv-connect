@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/netip"
@@ -100,6 +101,10 @@ func (realSystem) StartRelay(bin string, args, extraEnv []string, logPath string
 	cmd.Env = append(os.Environ(), extraEnv...)
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd, err = startDetached(cmd)
+	if errors.Is(err, exec.ErrNotFound) {
+		// What Windows says when bin exists under no program ending.
+		err = fmt.Errorf("%w (%w)", fs.ErrNotExist, err)
+	}
 	if err != nil {
 		return fmt.Errorf("start %s: %w", bin, err)
 	}
