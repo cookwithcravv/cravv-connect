@@ -1,11 +1,14 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 )
 
@@ -90,4 +93,62 @@ func TestReviewCodeOnAHeadlessMachine(t *testing.T) {
 	if got := b.Decide(in.Link, true, ""); got.State != "active" {
 		t.Fatalf("password path %+v", got)
 	}
+}
+
+// helloPerson answers Windows Hello prompts.
+type helloPerson struct {
+	mu     sync.Mutex
+	texts  []string
+	answer func() error
+}
+
+func (*helloPerson) Available() bool { return true }
+func (p *helloPerson) Ask(_ context.Context, text string) error {
+	p.mu.Lock()
+	p.texts = append(p.texts, text)
+	answer := p.answer
+	p.mu.Unlock()
+	return answer()
+}
+
+// The whole way on Windows: a request arrives over the relay, a cancelled
+// prompt leaves it pending, an approved one accepts it at tasks-ask at most,
+// and the other side learns that.
+func TestReviewWithWindowsHello(t *testing.T) {
+	t.Parallel()
+	person := &helloPerson{answer: func() error { return hello.ErrCancelled }}
+	r := NewRelay(t)
+	a := NewNode(t, r, "alice", NodeOptions{AdminToken: AdminToken})
+	b := NewNode(t, r, "bob", NodeOptions{Hello: person})
+	Pair(t, a, b)
+	lead := a.Share("claude", "lead", "private")
+	trainer := b.Share("claude", "trainer", "all-peers")
+	out := Connect(t, lead, "bob/trainer", "tasks-auto", "REVIEW-NOTE train it")
+	in := b.WaitLink(wait, "request", func(l ipc.LinkView) bool { return l.State == "pending" && l.Direction == "in" })
+	item := ipc.ReviewItemParams{Item: "link-" + strconv.FormatInt(in.Link, 10)}
+
+	other := b.Share("codex", "other", "private")
+	wantKind(t, TryCall(other.C, ipc.MethodReviewHello, item, nil), ipc.KindNotFound)
+	wantKind(t, TryCall(trainer.C, ipc.MethodReviewHello, item, nil), ipc.KindHelloCancelled)
+	b.WaitLink(wait, "still pending", func(l ipc.LinkView) bool { return l.Link == in.Link && l.State == "pending" })
+
+	person.mu.Lock()
+	person.answer = func() error { return nil }
+	person.mu.Unlock()
+	var res ipc.ReviewDecideResult
+	Call(t, trainer.C, ipc.MethodReviewHello, item, &res)
+	if res.Outcome != "accepted" || res.Permission != "tasks-ask" || res.Link != in.Link {
+		t.Fatalf("hello %+v", res)
+	}
+	a.WaitLink(wait, "accepted at tasks-ask", func(l ipc.LinkView) bool {
+		return l.Link == out.Link && l.State == "active" && l.PermissionOut == "tasks-ask"
+	})
+	person.mu.Lock()
+	defer person.mu.Unlock()
+	if len(person.texts) != 2 || !strings.Contains(person.texts[1], "from alice/lead (machine ") || !strings.Contains(person.texts[1], " at tasks-ask: ") ||
+		!strings.HasSuffix(person.texts[1], `"REVIEW-NOTE train it"`) {
+		t.Fatalf("prompts %q", person.texts)
+	}
+	// Alice's machine has no Windows Hello.
+	wantKind(t, TryCall(lead.C, ipc.MethodReviewHello, item, nil), ipc.KindHelloUnavailable)
 }

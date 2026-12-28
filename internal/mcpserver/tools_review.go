@@ -24,6 +24,9 @@ import (
 // pending and falls back to a confirmation code the daemon shows on the
 // desktop, which the human types in the chat. Either way the daemon applies
 // the answer at the chat tier, which can never grant tasks-auto.
+//
+// Windows has no codes: an agent could read them. There the daemon asks the
+// human itself, in a Windows Hello prompt (review.hello).
 
 type reviewPendingTool struct{}
 
@@ -31,6 +34,12 @@ type reviewIn struct {
 	Item     string `json:"item,omitempty" jsonschema:"an item from an earlier review_pending result, to pass on what the human typed"`
 	Decision string `json:"decision,omitempty" jsonschema:"what the human typed: accept or reject"`
 	Code     string `json:"code,omitempty" jsonschema:"the 4-digit code the human typed after accept (from their desktop notification)"`
+}
+
+// reviewInWindows is reviewIn without a code.
+type reviewInWindows struct {
+	Item     string `json:"item,omitempty" jsonschema:"an item from an earlier review_pending result, to pass on what the human typed"`
+	Decision string `json:"decision,omitempty" jsonschema:"what the human typed: reject"`
 }
 
 // Form choices. A link request offers accepting at the level asked (never
@@ -56,7 +65,8 @@ type reviewAnswer struct {
 
 // reviewer holds this chat's open forms and answers not yet applied.
 type reviewer struct {
-	c Caller
+	c    Caller
+	goos string // the system the agent runs on
 
 	mu      sync.Mutex
 	open    map[string]bool         // items with a form on screen
@@ -77,36 +87,51 @@ type reviewRound struct {
 const reviewRoundTTL = 10 * time.Minute
 
 func (reviewPendingTool) Register(s *mcp.Server, c Caller) {
-	r := &reviewer{c: c, open: map[string]bool{}, answers: map[string]reviewAnswer{}, rounds: map[string]reviewRound{}, now: time.Now}
+	r := &reviewer{c: c, goos: osOf(c), open: map[string]bool{}, answers: map[string]reviewAnswer{}, rounds: map[string]reviewRound{}, now: time.Now}
+	if r.goos == "windows" {
+		mcp.AddTool(s, &mcp.Tool{
+			Name: "review_pending",
+			Description: "Ask your human to decide link requests and tasks waiting on tasks-ask links: one form each. " +
+				"If the form cannot be shown, a Windows Hello prompt asks them about each item instead, and this call waits for the answer. " +
+				"When the human says they do not want an item, call review_pending again with item and decision reject.",
+			Annotations: annSend,
+		}, func(ctx context.Context, req *mcp.CallToolRequest, in reviewInWindows) (*mcp.CallToolResult, any, error) {
+			return r.handle(ctx, req, reviewIn{Item: in.Item, Decision: in.Decision})
+		})
+		return
+	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "review_pending",
 		Description: "Ask your human to decide link requests and tasks waiting on tasks-ask links: one form each. " +
 			"If the form cannot be shown, the human gets a 4-digit code in a desktop notification; when they type " +
 			"\"accept <code>\" or \"reject\", call review_pending again with item, decision and code. You never see the code.",
 		Annotations: annSend, // a decision reaches the peer (link accepted, task approved or denied)
-	}, func(ctx context.Context, req *mcp.CallToolRequest, in reviewIn) (*mcp.CallToolResult, any, error) {
-		var text string
-		var err error
-		switch {
-		case in.Item != "" || in.Decision != "" || in.Code != "":
-			text, err = r.typed(ctx, in)
-		case req.Params != nil && (req.Params.RequestState != "" || len(req.Params.InputResponses) > 0):
-			text, err = r.answered(ctx, req.Params.RequestState, req.Params.InputResponses)
-		case modernClient(req.Session) && canShowForms(req.Session):
-			var res *mcp.CallToolResult
-			if res, text, err = r.requestForms(ctx); res != nil {
-				return res, nil, nil
-			}
-		case modernClient(req.Session):
-			text, err = r.review(ctx, nil) // no forms: straight to the fallback
-		default:
-			text, err = r.review(ctx, req.Session)
+	}, r.handle)
+}
+
+// handle is one call of review_pending.
+func (r *reviewer) handle(ctx context.Context, req *mcp.CallToolRequest, in reviewIn) (*mcp.CallToolResult, any, error) {
+	var text string
+	var err error
+	switch {
+	case in.Item != "" || in.Decision != "" || in.Code != "":
+		text, err = r.typed(ctx, in)
+	case req.Params != nil && (req.Params.RequestState != "" || len(req.Params.InputResponses) > 0):
+		text, err = r.answered(ctx, req.Params.RequestState, req.Params.InputResponses)
+	case modernClient(req.Session) && canShowForms(req.Session):
+		var res *mcp.CallToolResult
+		if res, text, err = r.requestForms(ctx); res != nil {
+			return res, nil, nil
 		}
-		if err != nil {
-			return nil, nil, err
-		}
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
-	})
+	case modernClient(req.Session):
+		text, err = r.review(ctx, nil) // no forms: straight to the fallback
+	default:
+		text, err = r.review(ctx, req.Session)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
 }
 
 // modernClient reports whether the client speaks protocol 2026-07-28 or
@@ -241,6 +266,9 @@ func (r *reviewer) typed(ctx context.Context, in reviewIn) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(in.Decision)) {
 	case "reject":
 	case "accept":
+		if r.goos == "windows" {
+			return "", errors.New("on Windows the human accepts in the form or in a Windows Hello prompt, not by typing here: call review_pending without arguments")
+		}
 		code := strings.TrimSpace(in.Code)
 		if code == "" {
 			return "", errors.New("accepting needs the 4-digit code the human typed after accept; ask them to read it from the cravv-connect notification")
@@ -384,20 +412,28 @@ func (r *reviewer) decide(ctx context.Context, p ipc.ReviewDecideParams) (string
 	case err != nil:
 		return "", err
 	}
+	return outcome(p.Item, res), nil
+}
+
+// outcome tells the model what was decided about item.
+func outcome(item string, res ipc.ReviewDecideResult) string {
 	switch res.Outcome {
 	case "accepted":
-		return fmt.Sprintf("%s: accepted; link %d now lets the other side do %s.", p.Item, res.Link, res.Permission), nil
+		return fmt.Sprintf("%s: accepted; link %d now lets the other side do %s.", item, res.Link, res.Permission)
 	case "approved":
-		return fmt.Sprintf("%s: approved by the human; the task is in check_inbox now. Do not ask again.", p.Item), nil
+		return fmt.Sprintf("%s: approved by the human; the task is in check_inbox now. Do not ask again.", item)
 	case "denied":
-		return fmt.Sprintf("%s: denied; the sender is told.", p.Item), nil
+		return fmt.Sprintf("%s: denied; the sender is told.", item)
 	}
-	return fmt.Sprintf("%s: rejected; the other side is told.", p.Item), nil
+	return fmt.Sprintf("%s: rejected; the other side is told.", item)
 }
 
 // fallback shows the item's confirmation code on the desktop, or explains
 // the terminal path when this machine cannot show notifications.
 func (r *reviewer) fallback(ctx context.Context, it ipc.ReviewItemView) string {
+	if r.goos == "windows" {
+		return r.hello(ctx, it)
+	}
 	err := r.c.Call(ctx, ipc.MethodReviewCode, ipc.ReviewItemParams{Item: it.Item}, nil)
 	switch {
 	case err == nil:
@@ -411,6 +447,33 @@ func (r *reviewer) fallback(ctx context.Context, it ipc.ReviewItemView) string {
 		return fmt.Sprintf("%s: too many wrong codes, so no code works for it any more; the human decides with their password (%s).", it.Item, passwordPath(it))
 	}
 	return fmt.Sprintf("%s: %v", it.Item, err)
+}
+
+// hello has the daemon ask the human with a Windows Hello prompt, and waits
+// for the answer.
+func (r *reviewer) hello(ctx context.Context, it ipc.ReviewItemView) string {
+	var res ipc.ReviewDecideResult
+	err := r.c.Call(ctx, ipc.MethodReviewHello, ipc.ReviewItemParams{Item: it.Item}, &res)
+	if err == nil {
+		return outcome(it.Item, res)
+	}
+	var why string
+	switch {
+	case ipc.IsKind(err, ipc.KindHelloCancelled):
+		why = fmt.Sprintf("the human did not approve the Windows Hello prompt, so it still waits. Ask them before you show it again. "+
+			"If they do not want it, call review_pending with item %q and decision reject.", it.Item)
+	case ipc.IsKind(err, ipc.KindHelloBusy):
+		why = "another Windows Hello prompt is open or was just closed. When the human is done with it, call review_pending again."
+	case ipc.IsKind(err, ipc.KindHelloTooLong):
+		why = "a Windows Hello prompt cannot show all of it, so the human reads it and decides elsewhere: " + passwordPath(it) + "."
+	case ipc.IsKind(err, ipc.KindHelloBlocked):
+		why = "too many Windows Hello prompts were not approved, so there are none for up to 15 minutes. Until then the human decides with their password: " + passwordPath(it) + "."
+	case ipc.IsKind(err, ipc.KindHelloUnavailable):
+		why = "no answer from a form, and Windows Hello is not available on this machine. The human decides with their password: " + passwordPath(it) + "."
+	default:
+		return fmt.Sprintf("%s: %v", it.Item, err)
+	}
+	return fmt.Sprintf("%s (%s from %s/%s): %s", it.Item, describe(it), it.Machine, it.Session, why)
 }
 
 func describe(it ipc.ReviewItemView) string {

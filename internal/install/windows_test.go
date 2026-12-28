@@ -34,6 +34,9 @@ func TestSkillTextPerOS(t *testing.T) {
 	if !strings.Contains(win, "with the Bash or PowerShell tool and run_in_background") || strings.Contains(win, "the Bash tool") {
 		t.Errorf("windows skill:\n%s", win)
 	}
+	if strings.Contains(win, "code>") || strings.Contains(win, "guess a code") || !strings.Contains(win, "Windows Hello") {
+		t.Errorf("the windows skill talks about codes:\n%s", win)
+	}
 }
 
 func TestClaudeWindowsHooks(t *testing.T) {

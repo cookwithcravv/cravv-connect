@@ -71,9 +71,10 @@ type HookService struct {
 	sessions HookSessions
 	counts   HookCounts
 
-	mu    sync.Mutex
-	chats map[string]string     // agent chat ID -> shared session ID
-	stops map[string]*stopState // agent chat ID (or session ID) -> Stop hook state
+	mu     sync.Mutex
+	chats  map[string]string     // agent chat ID -> shared session ID
+	stops  map[string]*stopState // agent chat ID (or session ID) -> Stop hook state
+	silent map[string]bool       // shared sessions whose chat has no listener command
 }
 
 type stopState struct {
@@ -83,7 +84,7 @@ type stopState struct {
 
 // NewHookService builds the service.
 func NewHookService(sessions HookSessions, counts HookCounts) *HookService {
-	return &HookService{sessions: sessions, counts: counts, chats: map[string]string{}, stops: map[string]*stopState{}}
+	return &HookService{sessions: sessions, counts: counts, chats: map[string]string{}, stops: map[string]*stopState{}, silent: map[string]bool{}}
 }
 
 // Bind records that the agent chat agentSession holds shared session
@@ -100,6 +101,24 @@ func (h *HookService) Bind(agentSession, sessionID string) {
 		}
 	}
 	h.chats[agentSession] = sessionID
+}
+
+// SetListener records whether the chat that holds the session has a
+// listener command to run.
+func (h *HookService) SetListener(sessionID string, has bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if has {
+		delete(h.silent, sessionID)
+	} else {
+		h.silent[sessionID] = true
+	}
+}
+
+func (h *HookService) hasListener(sessionID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return !h.silent[sessionID]
 }
 
 // resolve returns the shared session the hook's chat holds. byChat
@@ -144,13 +163,16 @@ func (h *HookService) Check(ctx context.Context, q HookQuery) (HookAnswer, error
 		return HookAnswer{}, err
 	}
 	a := HookAnswer{Counts: c, Notice: present.PendingLine(c.Groups)}
-	listening := h.counts.Listening(s.ID)
+	listening, has := h.counts.Listening(s.ID), h.hasListener(s.ID)
 	switch q.Event {
 	case HookStop, HookSubagentStop:
 		a.Block = byChat && h.stop(q, s.ID, c)
 		if a.Block {
 			a.Reason = present.PendingLine(unhandledGroups(c.Groups))
-			if !listening {
+			switch {
+			case !has:
+				a.Reason += " Then call wait_for_message again."
+			case !listening:
 				a.Reason += " Then start the listener again."
 			}
 		}
@@ -158,7 +180,7 @@ func (h *HookService) Check(ctx context.Context, q HookQuery) (HookAnswer, error
 		h.resetStops(q, s.ID)
 		// Only Claude Code (UserPromptSubmit) runs the listener; other
 		// agents (Codex notify) poll with wait_for_message.
-		a.Notice = promptNotice(a.Notice, c, listening || q.Event != HookUserPromptSubmit)
+		a.Notice = promptNotice(a.Notice, c, has, listening || q.Event != HookUserPromptSubmit)
 	}
 	return a, nil
 }
@@ -212,8 +234,8 @@ func stopKey(q HookQuery, sessionID string) string {
 
 // promptNotice is the UserPromptSubmit line: what is new, decisions the
 // agent already saw but the human has not made, and a reminder when no
-// listener runs for the session.
-func promptNotice(line string, c Counts, listening bool) string {
+// listener runs for the session, or that there is none to run.
+func promptNotice(line string, c Counts, hasListener, listening bool) string {
 	if line == "" && c.Requests+c.Approvals > 0 {
 		n := c.Requests + c.Approvals
 		line = fmt.Sprintf("cravv-connect: %d %s for your human. Call review_pending.", n, pluralWord(n, "decision waits", "decisions wait"))
@@ -221,6 +243,9 @@ func promptNotice(line string, c Counts, listening bool) string {
 	if !listening {
 		if line == "" {
 			line = "cravv-connect:"
+		}
+		if !hasListener {
+			return line + " This chat has no listener command: call wait_for_message to wait for what arrives."
 		}
 		line += " The listener for this chat's session is not running: start it again as a background command."
 	}

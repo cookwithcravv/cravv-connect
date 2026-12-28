@@ -217,3 +217,32 @@ func TestStopHookNeverBlocksOnFolderFallback(t *testing.T) {
 		t.Fatalf("the bound chat: %+v", a)
 	}
 }
+
+// On Windows a chat can have no listener command. Then the hooks must not
+// send it to one.
+func TestHooksOfAChatWithoutAListener(t *testing.T) {
+	ctx := context.Background()
+	e := newHookEnv(t)
+	s, l := e.share(t, "lead")
+	e.hooks.Bind("chat-1", s.ID)
+	e.hooks.SetListener(s.ID, false)
+	check := func(event string) HookAnswer {
+		t.Helper()
+		a, err := e.hooks.Check(ctx, HookQuery{AgentSession: "chat-1", Cwd: "/w/proj", Event: event})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	if a := check(HookUserPromptSubmit); a.Notice != "cravv-connect: This chat has no listener command: call wait_for_message to wait for what arrives." {
+		t.Errorf("notice %q", a.Notice)
+	}
+	e.deliver(t, s, l, core.KindChat)
+	if a := check(HookStop); !a.Block || !strings.HasSuffix(a.Reason, " Then call wait_for_message again.") || strings.Contains(a.Reason, "listener") {
+		t.Errorf("stop %+v", a)
+	}
+	e.hooks.SetListener(s.ID, true)
+	if a := check(HookUserPromptSubmit); !strings.HasSuffix(a.Notice, "is not running: start it again as a background command.") {
+		t.Errorf("with a listener: %q", a.Notice)
+	}
+}

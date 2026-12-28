@@ -740,6 +740,11 @@ func (s *TaskService) Held(ctx context.Context, id string, approve bool) (store.
 // held task. Approving is a human decision: it needs AuthChat (Phase 2) or
 // AuthPassword (the CLI), otherwise core.ErrAuthRequired. Denying needs none.
 func (s *TaskService) Decide(ctx context.Context, id string, approve bool, auth Authority) error {
+	return s.decide(ctx, id, DecisionAnswer{Accept: approve}, auth)
+}
+
+func (s *TaskService) decide(ctx context.Context, id string, ans DecisionAnswer, auth Authority) error {
+	approve := ans.Accept
 	if approve && auth < AuthChat {
 		return core.ErrAuthRequired
 	}
@@ -755,8 +760,19 @@ func (s *TaskService) Decide(ctx context.Context, id string, approve bool, auth 
 			return err
 		}
 	}
+	var link store.Link
+	if ans.Check != nil {
+		if link, err = s.d.Lookup.GetLink(ctx, cur.Peer, cur.LinkID); err != nil {
+			return fmt.Errorf("task %s: %w", id, core.ErrLinkClosed)
+		}
+	}
 	now := s.d.Clock.Now()
 	t, err := s.d.Tasks.Transition(ctx, cur.Peer, id, []core.TaskState{core.TaskAwaitingApproval}, func(t *store.Task) error {
+		if ans.Check != nil {
+			if err := ans.Check(DecisionRequest{Link: link, Task: t}); err != nil {
+				return err
+			}
+		}
 		if approve {
 			t.State = core.TaskQueued
 			t.ExpiresAt = now.Add(core.UnclaimedExpiry)
@@ -801,7 +817,7 @@ func (s *TaskService) DecideVia(ctx context.Context, d Decider, id string) (stor
 	if err != nil {
 		return t, err
 	}
-	if err := s.Decide(ctx, id, ans.Accept, AuthChat); err != nil {
+	if err := s.decide(ctx, id, ans, AuthChat); err != nil {
 		return t, err
 	}
 	return s.d.Tasks.GetTask(ctx, t.Peer, id)

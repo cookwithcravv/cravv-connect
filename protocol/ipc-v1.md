@@ -338,6 +338,7 @@ run's connection may call it.
 | `resume` | password | yes | no |
 | `review.code` | shared session | no | no |
 | `review.decide` | shared session | no | no |
+| `review.hello` | shared session | no | no |
 | `review.list` | shared session | no | no |
 | `session.close` | shared session | no | no |
 | `session.listen` | nothing | no | no |
@@ -373,8 +374,8 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | Method | Params | Result |
 |---|---|---|
 | `session.register` | `{agent, project_dir, pid}` | `{name}` |
-| `session.share` | `{name, purpose?, visibility?, agent_session?}` | `{session: SharedSessionView, wake_token, reattach_token, resumed?}` |
-| `session.reattach` | `{reattach_token, agent_session?}` | `SharedSessionView` |
+| `session.share` | `{name, purpose?, visibility?, agent_session?, no_listener?}` | `{session: SharedSessionView, wake_token, reattach_token, resumed?}` |
+| `session.reattach` | `{reattach_token, agent_session?, no_listener?}` | `SharedSessionView` |
 | `session.close` | `{}` | `{}` |
 | `session.set` | `{purpose?, visibility?}` | `SharedSessionView` |
 | `session.listen` | `{wake_token, timeout_s?}` | `ListenResult` |
@@ -382,7 +383,10 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 
 - **`session.share`** fails with `bad_request` when this connection already
   shares an open session or the name is taken (section 3.2: an away session
-  of the same agent and folder is taken over instead).
+  of the same agent and folder is taken over instead). `no_listener`, here
+  and in `session.reattach`, says that the chat has no listener command (on
+  Windows some paths have no form that works in every shell): its hooks then
+  name `wait_for_message` instead of the listener.
 - **`session.close`** closes the session and every link it has
   (`link.closed{session_closed}` to each peer); pending requests to it are
   rejected. A listener waiting on the session exits with a line saying the
@@ -459,6 +463,7 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | `review.list` | `{}` | `{items: [ReviewItemView]}` |
 | `review.decide` | `{item, accept, permission?, code?}` | `{item, outcome, link, permission?}` |
 | `review.code` | `{item}` | `{}` |
+| `review.hello` | `{item}` | `{item, outcome, link, permission?}` |
 | `hook.counts` | `{cwd, session_id?, event?, stop_hook_active?}` | `{notice, unread, approvals, block?, reason?}` |
 
 - **`inbox.check`** returns the session's unread items (default 50, at
@@ -484,6 +489,19 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 - **`review.code`** shows the item's code in a desktop notification; the
   code never travels over IPC. `no_desktop` when this machine shows no
   notifications (every machine but macOS).
+- **`review.hello`** makes the daemon ask the human with a Windows Hello
+  prompt, and waits for the answer. The prompt says what is accepted, from
+  which machine (alias and short ID) and session, the link number and the
+  exact level, then what the other side wrote, in quotes. It carries no
+  number, because the chat's model controls what the chat shows. Approving
+  accepts the item at the chat tier: a link at the level asked, at most
+  `tasks-ask`, or the one task. Anything else leaves it pending;
+  `review.decide` rejects without a prompt. The limits of section 4.1 apply:
+  `hello_too_long` also when a link's purpose and note together are longer
+  than 280 characters, `hello_cancelled`, `hello_busy`, `hello_blocked`, and
+  `hello_unavailable` everywhere but on Windows. If the item changed while the
+  prompt was open, or the kill switch was used, nothing is accepted
+  (`approval_changed`, or `bad_transition` when it was decided elsewhere).
 - **`hook.counts`** answers a Claude Code hook for the chat `session_id`
   (or, when that is unknown, the newest open session of `cwd` no chat has
   claimed). `notice` is one line naming only local aliases, link numbers

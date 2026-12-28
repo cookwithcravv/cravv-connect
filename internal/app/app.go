@@ -261,6 +261,10 @@ func (a hook) Bind(_ context.Context, agentSession, sessionID string) {
 	a.d.Hooks().Bind(agentSession, sessionID)
 }
 
+func (a hook) SetListener(_ context.Context, sessionID string, has bool) {
+	a.d.Hooks().SetListener(sessionID, has)
+}
+
 type guard struct{ d *daemon.Daemon }
 
 func (a guard) Check(password string) error { return a.d.Guard().Check(password) }

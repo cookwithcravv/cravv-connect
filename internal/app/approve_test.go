@@ -28,15 +28,20 @@ import (
 
 // yesAsker approves every prompt and remembers its text.
 type yesAsker struct {
-	mu    sync.Mutex
-	texts []string
+	mu     sync.Mutex
+	texts  []string
+	during func(context.Context) // runs while the prompt is open
 }
 
 func (*yesAsker) Available() bool { return true }
-func (y *yesAsker) Ask(_ context.Context, text string) error {
+func (y *yesAsker) Ask(ctx context.Context, text string) error {
 	y.mu.Lock()
-	defer y.mu.Unlock()
 	y.texts = append(y.texts, text)
+	during := y.during
+	y.mu.Unlock()
+	if during != nil {
+		during(ctx)
+	}
 	return nil
 }
 func (y *yesAsker) last() string {
@@ -60,6 +65,7 @@ type approveEnv struct {
 	dir   string
 	ask   *yesAsker
 	dial  func() *ipc.Client
+	chat  *ipc.Client    // shares the session lead
 	a, b  core.MachineID // paired as gpu-box and mac
 	links map[string]int64
 }
@@ -141,6 +147,7 @@ func newApproveEnv(t *testing.T) *approveEnv {
 	chat := e.dial()
 	must(chat.Call(ctx, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "claude", ProjectDir: dir}, nil))
 	must(chat.Call(ctx, ipc.MethodSessionShare, ipc.SessionShareParams{Name: "lead"}, nil))
+	e.chat = chat
 	return e
 }
 

@@ -63,6 +63,7 @@ func init() {
 		{daemon.ErrKilledSince, ipc.KindApprovalChanged},
 		{api.ErrApprovalChanged, ipc.KindApprovalChanged},
 		{daemon.ErrFolderMoved, ipc.KindApprovalChanged},
+		{daemon.ErrItemChanged, ipc.KindApprovalChanged},
 		{auth.ErrUnavailable, KindAuthUnavailable},
 		{auth.ErrServiceNotAllowed, KindAuthUnavailable},
 		{auth.ErrAcceptsAnyPassword, KindAuthUnavailable},

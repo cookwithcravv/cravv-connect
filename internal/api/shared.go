@@ -31,6 +31,7 @@ func (h *handlers) sessionShare(ctx context.Context, cs *ipc.ConnState, p ipc.Se
 		return nil, err
 	}
 	cs.SetShared(id)
+	h.p.Hook.SetListener(ctx, id, !p.NoListener)
 	if p.AgentSession != "" {
 		h.p.Hook.Bind(ctx, p.AgentSession, id)
 	}
@@ -63,6 +64,7 @@ func (h *handlers) sessionReattach(ctx context.Context, cs *ipc.ConnState, p ipc
 		return nil, err
 	}
 	cs.SetShared(id)
+	h.p.Hook.SetListener(ctx, id, !p.NoListener)
 	if p.AgentSession != "" {
 		h.p.Hook.Bind(ctx, p.AgentSession, id)
 	}

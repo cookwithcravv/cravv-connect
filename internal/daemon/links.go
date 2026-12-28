@@ -306,6 +306,11 @@ func (s *LinkService) reject(ctx context.Context, peer store.Peer, linkID, reaso
 // means the proposed level) and needs AuthChat, or AuthPassword for
 // tasks-auto (v2 spec section 10).
 func (s *LinkService) Decide(ctx context.Context, num int64, accept bool, perm core.Permission, auth Authority) (store.Link, error) {
+	return s.decide(ctx, num, DecisionAnswer{Accept: accept, Permission: perm}, auth)
+}
+
+func (s *LinkService) decide(ctx context.Context, num int64, ans DecisionAnswer, auth Authority) (store.Link, error) {
+	accept, perm := ans.Accept, ans.Permission
 	l, err := s.d.Links.GetLinkByNum(ctx, num)
 	if err != nil {
 		return l, err
@@ -338,6 +343,11 @@ func (s *LinkService) Decide(ctx context.Context, num int64, accept bool, perm c
 	l, err = s.d.Links.UpdateLink(ctx, l.Peer, l.ID, func(x *store.Link) error {
 		if x.State != store.LinkPending {
 			return fmt.Errorf("link %d is %s: %w", num, x.State, core.ErrBadTransition)
+		}
+		if ans.Check != nil {
+			if err := ans.Check(DecisionRequest{Link: *x}); err != nil {
+				return err
+			}
 		}
 		x.State, x.PermissionIn, x.ExpiresAt, x.UpdatedAt = store.LinkActive, perm, time.Time{}, now
 		// The requester lets this side send messages only until it raises that.
@@ -380,7 +390,7 @@ func (s *LinkService) DecideVia(ctx context.Context, d Decider, num int64) (stor
 	if err != nil {
 		return l, err
 	}
-	return s.Decide(ctx, num, ans.Accept, ans.Permission, AuthChat)
+	return s.decide(ctx, num, ans, AuthChat)
 }
 
 // HandleAccepted activates a pending outgoing link. An answer for a link

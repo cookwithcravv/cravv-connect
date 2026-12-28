@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -138,6 +139,10 @@ func (s *ReviewService) Decide(ctx context.Context, session, id string, d Decide
 		cd.Session = session
 		d = cd
 	}
+	if hd, ok := d.(HelloDecider); ok {
+		hd.item = it
+		d = hd
+	}
 	if it.Task == nil {
 		l, err := s.d.LinkSvc.DecideVia(ctx, d, it.Link.Num)
 		if err == nil {
@@ -224,6 +229,77 @@ func (c CodeDecider) Decide(_ context.Context, req DecisionRequest) (DecisionAns
 		ans.Permission = core.MinPermission(req.Link.Proposed, core.PermTasksAsk)
 	}
 	return ans, nil
+}
+
+// HelloDecider asks with a Windows Hello prompt that describes the item, for
+// a chat that cannot show a form. Approving accepts at the chat tier: a link
+// at most at tasks-ask. There is no other answer: rejecting needs no prompt.
+//
+// The chat's model can start the prompt whenever it likes and change things
+// while it is open, so what is applied must be exactly what was shown.
+type HelloDecider struct {
+	// Ask shows text and returns nil only when the person approved.
+	Ask func(ctx context.Context, method, text string) error
+	// Kills counts the uses of the kill switch (KillSwitch.Kills).
+	Kills func() uint64
+	// Describe is the text for accepting req at perm, from what the daemon
+	// knows now. It fails when a prompt cannot show all of it.
+	Describe func(ctx context.Context, req DecisionRequest, perm core.Permission) (string, error)
+
+	item ReviewItem // the session's item; set by ReviewService.Decide
+}
+
+// Decide shows the prompt and waits for the person.
+func (h HelloDecider) Decide(ctx context.Context, req DecisionRequest) (DecisionAnswer, error) {
+	kills, shown := h.Kills(), itemPrint(req.Link, req.Task)
+	// Task IDs are the sender's choice, so two items can share one.
+	if shown != itemPrint(h.item.Link, h.item.Task) {
+		return DecisionAnswer{}, ErrItemChanged
+	}
+	ans := DecisionAnswer{Accept: true}
+	if req.Task == nil {
+		ans.Permission = core.MinPermission(req.Link.Proposed, core.PermTasksAsk)
+	}
+	text, err := h.Describe(ctx, req, ans.Permission)
+	if err != nil {
+		return DecisionAnswer{}, err
+	}
+	if err := h.Ask(ctx, "review.hello", text); err != nil {
+		return DecisionAnswer{}, err
+	}
+	// The names in it belong to other records: a machine can be renamed.
+	if now, err := h.Describe(ctx, req, ans.Permission); err != nil || now != text {
+		return DecisionAnswer{}, errors.Join(ErrItemChanged, err)
+	}
+	ans.Check = func(now DecisionRequest) error {
+		if h.Kills() != kills {
+			return ErrKilledSince
+		}
+		if itemPrint(now.Link, now.Task) != shown {
+			return ErrItemChanged
+		}
+		return nil
+	}
+	return ans, nil
+}
+
+// ErrItemChanged: the item is no longer what the prompt showed.
+var ErrItemChanged = errors.New("this is no longer what the prompt showed, so nothing was accepted: call review_pending again")
+
+// itemPrint is everything about an item that a decision is about. Two items
+// with the same print are the same to the person who decides.
+func itemPrint(l store.Link, t *store.Task) string {
+	print := []any{l.Peer, l.ID, l.Num, l.Direction, l.Session, l.RemoteSession, l.RemoteName}
+	if t == nil {
+		print = append(print, l.Proposed, l.RemotePurpose, l.Note)
+	} else {
+		print = append(print, l.PermissionIn, t.Peer, t.ID, t.LinkID, t.Direction, t.FromSession, t.ToSession, t.Instructions, t.Files)
+	}
+	b, err := json.Marshal(print)
+	if err != nil { // plain strings and numbers always encode
+		panic(err)
+	}
+	return string(b)
 }
 
 // ErrBadReviewItem is returned for an item ID of the wrong form.
