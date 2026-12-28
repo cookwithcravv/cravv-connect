@@ -19,6 +19,9 @@ const (
 	AuthChat
 	// AuthPassword: the login password, checked by the daemon's Guard.
 	AuthPassword
+	// AuthHello: the person approved this very call with Windows Hello. It
+	// allows what the password does.
+	AuthHello
 )
 
 func (a Authority) String() string {
@@ -27,6 +30,8 @@ func (a Authority) String() string {
 		return "chat"
 	case AuthPassword:
 		return "password"
+	case AuthHello:
+		return "hello"
 	}
 	return "none"
 }

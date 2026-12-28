@@ -32,6 +32,9 @@ func (h *handlers) kill(ctx context.Context, _ *ipc.ConnState, _ ipc.Empty) (any
 }
 
 func (h *handlers) resume(ctx context.Context, cs *ipc.ConnState, _ ipc.Empty) (any, error) {
+	if ipc.Granted(ctx, cs) {
+		return nil, h.p.Control.ResumeApproved(ctx, ipc.ApprovedTarget(ctx))
+	}
 	return nil, h.p.Control.Resume(ctx, ipc.Authorized(ctx, cs))
 }
 

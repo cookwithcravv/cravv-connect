@@ -206,9 +206,11 @@ func (rq *Request) FlowStep(ctx context.Context, needPassword bool, step func(c 
 	switch {
 	case !needPassword:
 	case rq.Form(helloField) != "":
-		if _, err := rq.helloAnswer(ctx, f.c); err != nil {
+		c, err := rq.helloAnswer(ctx, f.c)
+		if err != nil {
 			return id, err
 		}
+		return id, step(c, f.pendingID)
 	case rq.wantsHello():
 		return id, step(rq.askHello(f.c, false), f.pendingID)
 	default:

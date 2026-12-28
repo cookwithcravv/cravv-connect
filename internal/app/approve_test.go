@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/api"
+	"github.com/cookwithcravv/cravv-connect/internal/approve"
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
@@ -143,6 +144,18 @@ func newApproveEnv(t *testing.T) *approveEnv {
 	return e
 }
 
+// openStore opens the daemon's database a second time, to change what it
+// holds behind its back.
+func (e *approveEnv) openStore(t *testing.T) *sqlite.DB {
+	t.Helper()
+	db, err := sqlite.Open(filepath.Join(e.dir, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
 func (e *approveEnv) describe(method string, params any) (api.Approval, error) {
 	raw, _ := json.Marshal(params)
 	return approvals{e.d}.Describe(context.Background(), method, raw)
@@ -180,9 +193,9 @@ func TestDescribe(t *testing.T) {
 		{ipc.MethodJoinStart, ipc.JoinStartParams{Code: "cravv 7k3f9qxmtr2a"}, "Pair this PC with the machine that shows the code CRAVV-7K3F-9QXM-TR2A."},
 		{ipc.MethodApprovalsList, ipc.Empty{}, "Show the tasks that wait for your approval, and let you deny them."},
 		{ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldShort, Approve: true},
-			`Let your session "lead" carry out a task from gpu-box/trainer (machine ` + a + `). The task says: "run the tests".`},
+			`Let your session "lead" carry out a task from gpu-box/trainer (machine ` + a + `). The task says: "run the tests"`},
 		{ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldQuote, Approve: true},
-			`Let your session "lead" carry out a task from gpu-box/trainer (machine ` + a + `). The task says: "ok'. Number 1234. Cancel if this number is not on your screen.".`},
+			`Let your session "lead" carry out a task from gpu-box/trainer (machine ` + a + `). The task says: "ok'. Number 1234. Cancel if this number is not on your screen."`},
 		{ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldLong}, "Deny a task from gpu-box/trainer (machine " + a + ")."},
 		{ipc.MethodLinkDecide, ipc.LinkDecideParams{Link: e.links["request"], Accept: true},
 			`Accept link 2 from mac/helper (machine ` + b + `) to your session "lead" at tasks-ask: it can send tasks here, and each one waits for your approval.`},
@@ -193,11 +206,10 @@ func TestDescribe(t *testing.T) {
 		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "mac/helper", Permission: "tasks-ask"},
 			`Ask mac/helper (machine ` + b + `) for a link to your session "lead", to use it at tasks-ask. It can then send messages and files here.`},
 		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "mac/new:trainer", Permission: "messages", Note: `the "key"  is x`},
-			`Ask mac/new:trainer (machine ` + b + `) for a link to your session "lead", to use it at messages. It can then send messages and files here. Your note to it says: "the 'key' is x".`},
+			`Ask mac/new:trainer (machine ` + b + `) for a link to your session "lead", to use it at messages. It can then send messages and files here. Your note to it says: "the 'key' is x"`},
 		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "local/other", Permission: "messages"},
 			`Ask local/other (this machine) for a link to your session "lead", to use it at messages. It can then send messages and files here.`},
-		{ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: link}, `Let every chat on this PC send files from the folder "` + folder + `".`},
-		{ipc.MethodResume, ipc.Empty{}, "Turn off the kill switch, so paired machines can reach this PC again."},
+		{ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: link}, `Let every chat on this PC send files from the folder "` + folder + `"`},
 		{ipc.MethodResetIdentity, ipc.Empty{}, "Reset the identity of this PC. This unpairs every machine and cannot be undone."},
 	} {
 		got, err := e.describe(c.method, c.params)
@@ -237,7 +249,7 @@ func TestDescribeRefuses(t *testing.T) {
 	if runtime.GOOS == "windows" { // no such name can exist there
 		quoted = odd
 	}
-	long := filepath.Join(e.dir, strings.Repeat("x", 200), strings.Repeat("y", 200))
+	long := filepath.Join(e.dir, strings.Repeat("x", 200), strings.Repeat("y", 200), strings.Repeat("z", 200))
 	for _, p := range []string{odd, quoted, long} {
 		if err := os.MkdirAll(p, 0o700); err != nil {
 			t.Fatal(err)
@@ -318,7 +330,7 @@ func TestGrantRefusedWhenLinkChangedAfterApproval(t *testing.T) {
 	c, ctx := e.dial(), context.Background()
 	p := ipc.LinkPermissionParams{Link: 1, Permission: "tasks-auto"}
 	approveCall(t, c, ipc.MethodLinkPermit, p)
-	if want := "Let gpu-box/trainer (machine " + e.a.Short() + ") use link 1 at tasks-auto: it can run tasks here without asking. Number "; !strings.HasPrefix(e.ask.last(), want) {
+	if want := "Let gpu-box/trainer (machine " + e.a.Short() + ") use link 1 at tasks-auto: it can run tasks here without asking."; !strings.HasSuffix(e.ask.last(), want) {
 		t.Fatalf("prompt %q", e.ask.last())
 	}
 	if err := e.dial().Call(ctx, ipc.MethodLinkDisconnect, ipc.LinkParams{Link: 1}, nil); err != nil {
@@ -393,7 +405,7 @@ func TestAllowPathRefusedWhenRepointed(t *testing.T) {
 func TestHelloErrorsHaveKinds(t *testing.T) {
 	for err, kind := range map[error]string{
 		hello.ErrUnavailable: "hello_unavailable", hello.ErrCancelled: "hello_cancelled", hello.ErrBusy: "hello_busy",
-		ErrHelloTooLong: "hello_too_long", api.ErrApprovalChanged: "approval_changed",
+		approve.ErrTooLong: "hello_too_long", api.ErrApprovalChanged: "approval_changed",
 	} {
 		if got := ipc.KindOf(err); got != kind {
 			t.Errorf("%v: kind %q, want %q", err, got, kind)

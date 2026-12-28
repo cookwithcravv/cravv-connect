@@ -253,6 +253,34 @@ func (s *PairingService) Proposal(pendingID string) (Proposal, error) {
 	return p.proposal, p.err
 }
 
+// ErrAliasInUse is returned by CheckAlias for a name another machine has.
+var ErrAliasInUse = errors.New("another machine has this name already: pick another")
+
+// CheckAlias fails when Finalize cannot use alias for the machine id: it is
+// not one as it stands, it is reserved, or another machine has it.
+func (s *PairingService) CheckAlias(ctx context.Context, alias string, id core.MachineID) error {
+	if err := s.checkName(alias); err != nil {
+		return err
+	}
+	p, err := s.peers.GetPeerByAlias(ctx, alias)
+	switch {
+	case errors.Is(err, core.ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	case p.MachineID != id:
+		return fmt.Errorf("alias %q: %w", alias, ErrAliasInUse)
+	}
+	return nil
+}
+
+func (s *PairingService) checkName(alias string) error {
+	if alias == "" || SanitizeAlias(alias) != alias {
+		return ErrBadAlias
+	}
+	return reservedAlias(alias)
+}
+
 // Join runs the joiner side for a bind code. It needs no mailbox: the invite that lets this
 // machine register arrives in the creator's payload and is used by Finalize.
 func (s *PairingService) Join(ctx context.Context, code string, unlocked bool) (Proposal, error) {

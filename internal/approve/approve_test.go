@@ -19,6 +19,7 @@ type fakeAsker struct {
 	mu      sync.Mutex
 	off     bool
 	deaf    bool // approves even when its context has ended
+	checks  int  // calls of Available
 	shown   chan string
 	answers chan error
 }
@@ -36,6 +37,7 @@ func (f *fakeAsker) set(off, deaf bool) {
 func (f *fakeAsker) Available() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.checks++
 	return !f.off
 }
 
@@ -76,6 +78,8 @@ func (s *memState) SetSetting(_ context.Context, k, v string) error {
 type memLog struct {
 	mu  sync.Mutex
 	evs []audit.Event
+	// refusals: outcomes includes refused prompts too.
+	refusals bool
 }
 
 func (l *memLog) Record(e audit.Event) error {
@@ -90,6 +94,9 @@ func (l *memLog) outcomes() string {
 	var out []string
 	for _, e := range l.evs {
 		o, _ := e.Detail["outcome"].(string)
+		if o == "refused" && !l.refusals {
+			continue
+		}
 		out = append(out, o)
 	}
 	return strings.Join(out, " ")
@@ -172,7 +179,7 @@ func TestApprovalShowsTheNumber(t *testing.T) {
 	if !regexp.MustCompile(`^[0-9]{4}$`).MatchString(number) {
 		t.Fatalf("number %q", number)
 	}
-	if got, want := <-e.ask.shown, "Pair this PC with another machine. Number "+number+". Cancel if this number is not on your screen."; got != want {
+	if got, want := <-e.ask.shown, "Number "+number+". Cancel if this number is not on your screen. Pair this PC with another machine."; got != want {
 		t.Fatalf("prompt %q, want %q", got, want)
 	}
 	e.ask.answers <- nil

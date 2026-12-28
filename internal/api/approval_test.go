@@ -40,6 +40,9 @@ func (f *fApproval) Describe(_ context.Context, method string, c json.RawMessage
 		return Approval{}, badRequest("not approvable")
 	}
 	a := Approval{Text: method + " " + string(c) + f.suffix, Params: c}
+	if method == ipc.MethodResume {
+		a.Target = "since"
+	}
 	if method == ipc.MethodAllowPathAdd {
 		a.Params = json.RawMessage(`{"path":"/real"}`)
 	}
@@ -52,7 +55,8 @@ func (f *fApproval) Start(_ uint64, _, text string, onApprove func() error) (str
 	f.texts = append(f.texts, text)
 	return strconv.Itoa(f.next), "0042", onApprove()
 }
-func (f *fApproval) Wait(context.Context, uint64, string) error { return nil }
+func (f *fApproval) Wait(context.Context, uint64, string) error   { return nil }
+func (f *fApproval) Cancel(context.Context, uint64, string) error { return nil }
 func (f *fApproval) ConnClosed(conn uint64) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -118,6 +122,9 @@ func TestApprovedCallsRunOnce(t *testing.T) {
 	}
 	h.w.mu.Lock()
 	defer h.w.mu.Unlock()
+	if !slices.Contains(h.w.calls, "resume approved since") {
+		t.Fatalf("resume did not get its target: %v", h.w.calls)
+	}
 	if !slices.Contains(h.w.calls, "allow exactly /real") {
 		t.Fatalf("the shown folder was not the one stored: %v", h.w.calls)
 	}
@@ -294,4 +301,27 @@ func TestClosedConnectionIsReported(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("the end of the connection was not reported")
+}
+
+func TestCancelTakesTheApprovalBack(t *testing.T) {
+	h := helloHarness(t)
+	c := h.dial(t)
+	approve(t, c, ipc.MethodPairStart, ipc.Empty{})
+	if err := c.Call(bg, ipc.MethodApprovalCancel, ipc.ApprovalWaitParams{ID: "1"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	wantAuthRequired(t, "after cancel", c.Call(bg, ipc.MethodPairStart, nil, nil))
+}
+
+// A password typed earlier does not let another call through while one is
+// being approved.
+func TestApprovalStartClosesThePasswordWindow(t *testing.T) {
+	h := helloHarness(t)
+	c := h.dial(t)
+	unlock(t, c)
+	approve(t, c, ipc.MethodPairFinalize, ipc.PairFinalizeParams{PendingID: "P1", Alias: "gpu"})
+	wantAuthRequired(t, "another name", c.Call(bg, ipc.MethodPairFinalize, ipc.PairFinalizeParams{PendingID: "P1", Alias: "evil"}, nil))
+	if err := c.Call(bg, ipc.MethodPairFinalize, ipc.PairFinalizeParams{PendingID: "P1", Alias: "gpu"}, nil); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cookwithcravv/cravv-connect/internal/audit"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
@@ -35,6 +36,14 @@ const (
 	WithdrawnGap = 5 * time.Second
 	MaxWithdrawn = 5
 
+	// MaxPrompt is the longest text a prompt may have, in characters, with the
+	// number and all. Anything longer is refused, never cut: a person cannot
+	// approve what Windows does not show them. (To be measured on real PCs.)
+	MaxPrompt = 600
+
+	// refusedEvery is how often one reason for refusing a prompt is audited.
+	refusedEvery = time.Minute
+
 	// availableFor is how long an answer to "is Hello set up" is kept: asking
 	// Windows takes a while, and status asks each time.
 	availableFor = 30 * time.Second
@@ -46,6 +55,18 @@ const (
 
 // ErrBlocked: too many prompts were not approved.
 var ErrBlocked = errors.New("too many Windows Hello prompts were not approved: use the password, or try again in 15 minutes")
+
+// ErrTooLong refuses a prompt that could not show everything.
+var ErrTooLong = errors.New("Windows Hello cannot show all of this: use the password")
+
+// withNumber puts the number first, so that no text can push it out of sight
+// or show one of its own before it.
+func withNumber(number, text string) string {
+	return "Number " + number + ". Cancel if this number is not on your screen. " + text
+}
+
+// Fits reports whether Start can show text in full.
+func Fits(text string) bool { return utf8.RuneCountInString(withNumber("0000", text)) <= MaxPrompt }
 
 // errGap is hello.ErrBusy to callers: trying again a little later works.
 var errGap = fmt.Errorf("%w: the last prompt was abandoned; wait a few seconds", hello.ErrBusy)
@@ -81,6 +102,14 @@ type Service struct {
 	closed  bool
 	active  *prompt
 	prompts map[string]*prompt // started with Start, until waited for
+	refused map[string]refusal // by reason
+}
+
+// refusal is when a refused prompt was last audited, and how many were not
+// since.
+type refusal struct {
+	at      time.Time
+	skipped int
 }
 
 type prompt struct {
@@ -99,7 +128,7 @@ type prompt struct {
 
 // New returns the service. State that cannot be read starts it blocked.
 func New(a hello.Asker, clock core.Clock, lg audit.Logger, store StateStore) *Service {
-	s := &Service{asker: a, clock: clock, lg: lg, store: store, timeout: PromptTimeout, prompts: map[string]*prompt{}}
+	s := &Service{asker: a, clock: clock, lg: lg, store: store, timeout: PromptTimeout, prompts: map[string]*prompt{}, refused: map[string]refusal{}}
 	now := clock.Now()
 	if err := s.load(); err != nil {
 		s.st = state{BlockedUntil: now.Add(BlockTime).UnixMilli()}
@@ -151,15 +180,22 @@ func (s *Service) record(method, outcome string, extra map[string]any) {
 }
 
 // Available reports whether Hello can be used on this machine. A block does
-// not change the answer.
+// not change the answer. While a prompt is open the last answer stands:
+// Windows would be answering about a device that our own prompt uses.
 func (s *Service) Available() bool {
 	s.availMu.Lock()
 	defer s.availMu.Unlock()
 	now := s.clock.Now()
-	if s.availFrom.IsZero() || now.Sub(s.availFrom) >= availableFor {
+	if s.availFrom.IsZero() || now.Sub(s.availFrom) >= availableFor && !s.isOpen() {
 		s.avail, s.availFrom = s.asker.Available(), now
 	}
 	return s.avail
+}
+
+func (s *Service) isOpen() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.active != nil
 }
 
 func (s *Service) setUnavailable() {
@@ -168,10 +204,13 @@ func (s *Service) setUnavailable() {
 	s.avail, s.availFrom = false, s.clock.Now()
 }
 
-// Start shows a prompt for connection conn that says text and a random
-// number, and returns at once. method names the action in the audit log.
+// Start shows a prompt for connection conn that says a random number and
+// text, and returns at once. method names the action in the audit log.
 // When the person approves, onApprove runs once, before Wait returns.
 func (s *Service) Start(conn uint64, method, text string, onApprove func() error) (id, number string, err error) {
+	if !Fits(text) {
+		return "", "", ErrTooLong
+	}
 	n, err := rand.Int(rand.Reader, big.NewInt(10000))
 	if err != nil {
 		return "", "", err
@@ -181,21 +220,16 @@ func (s *Service) Start(conn uint64, method, text string, onApprove func() error
 	if err != nil {
 		return "", "", err
 	}
-	go s.run(p, text+" Number "+number+". Cancel if this number is not on your screen.", onApprove)
+	go s.run(p, withNumber(number, text), onApprove)
 	return p.id, number, nil
 }
 
 // Wait waits for the answer to a prompt of connection conn. It returns nil
 // only when the person approved. An answer is forgotten once it was read.
 func (s *Service) Wait(ctx context.Context, conn uint64, id string) error {
-	s.mu.Lock()
-	p := s.prompts[id]
-	s.mu.Unlock()
-	if p == nil || p.conn != conn {
-		if !s.Available() {
-			return hello.ErrUnavailable
-		}
-		return fmt.Errorf("approval %q: %w", id, core.ErrNotFound)
+	p, err := s.find(conn, id)
+	if err != nil {
+		return err
 	}
 	select {
 	case <-p.done:
@@ -208,11 +242,46 @@ func (s *Service) Wait(ctx context.Context, conn uint64, id string) error {
 	return p.err
 }
 
+// Cancel withdraws the prompt called id of connection conn and forgets its
+// answer. When it returns nil, onApprove has run or never will.
+func (s *Service) Cancel(ctx context.Context, conn uint64, id string) error {
+	p, err := s.find(conn, id)
+	if err != nil {
+		return err
+	}
+	s.withdraw(p)
+	select {
+	case <-p.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.prompts, id)
+	return nil
+}
+
+func (s *Service) find(conn uint64, id string) (*prompt, error) {
+	s.mu.Lock()
+	p := s.prompts[id]
+	s.mu.Unlock()
+	if p != nil && p.conn == conn {
+		return p, nil
+	}
+	if !s.Available() {
+		return nil, hello.ErrUnavailable
+	}
+	return nil, fmt.Errorf("approval %q: %w", id, core.ErrNotFound)
+}
+
 // AskNow shows a prompt without a number and waits for the answer. It is in
 // the same queue and under the same limits. The end of ctx withdraws it.
 func (s *Service) AskNow(ctx context.Context, method, text string) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("%w: %w", hello.ErrCancelled, ctx.Err())
+	}
+	if utf8.RuneCountInString(text) > MaxPrompt {
+		return ErrTooLong
 	}
 	p, err := s.open(0, method, false)
 	if err != nil {
@@ -270,7 +339,7 @@ func (s *Service) withdraw(p *prompt) {
 
 // open takes the one prompt slot, unless a limit says no.
 func (s *Service) open(conn uint64, method string, keep bool) (*prompt, error) {
-	if !s.Available() {
+	if !s.isOpen() && !s.Available() { // an open prompt is the better answer
 		return nil, hello.ErrUnavailable
 	}
 	s.mu.Lock()
@@ -280,13 +349,16 @@ func (s *Service) open(conn uint64, method string, keep bool) (*prompt, error) {
 	case s.closed:
 		return nil, hello.ErrUnavailable
 	case now.UnixMilli() < s.st.BlockedUntil:
+		s.refuseLocked(now, method, "blocked")
 		return nil, ErrBlocked
 	case s.active != nil:
+		s.refuseLocked(now, method, "busy")
 		return nil, hello.ErrBusy
 	}
 	if n := len(s.st.Withdrawn); n > 0 {
 		// A clock set back must not stretch the gap.
 		if since := now.UnixMilli() - s.st.Withdrawn[n-1]; since >= 0 && since < WithdrawnGap.Milliseconds() {
+			s.refuseLocked(now, method, "too_soon")
 			return nil, errGap
 		}
 	}
@@ -305,6 +377,24 @@ func (s *Service) open(conn uint64, method string, keep bool) (*prompt, error) {
 	s.st.Open = true
 	s.saveLocked()
 	return p, nil
+}
+
+// refuseLocked audits a refused prompt. A program can ask without end, so
+// each reason is written at most once per refusedEvery, with the number of
+// those left out.
+func (s *Service) refuseLocked(now time.Time, method, reason string) {
+	r := s.refused[reason]
+	if !r.at.IsZero() && now.Sub(r.at) < refusedEvery {
+		r.skipped++
+		s.refused[reason] = r
+		return
+	}
+	extra := map[string]any{"reason": reason}
+	if r.skipped > 0 {
+		extra["not_logged"] = r.skipped
+	}
+	s.refused[reason] = refusal{at: now}
+	s.record(method, "refused", extra)
 }
 
 // run shows p and settles it.

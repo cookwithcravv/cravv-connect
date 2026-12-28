@@ -225,15 +225,19 @@ would be a failed logon on the account.
 ### 4.1 One-shot approvals
 
 On Windows a person can approve one call with Windows Hello instead of the
-password. Everywhere else both methods answer `hello_unavailable`.
+password. Everywhere else these methods answer `hello_unavailable`.
 
 1. The client calls `approval.start` with the method and params of the call
    it is about to make. The daemon shows a Windows Hello prompt that says, in
    its own words, what that call would do, and returns a 4-digit `number`.
-   The client shows the number. The prompt shows the same one, so the person
-   can cancel a prompt that something else caused.
+   The client shows the number. The prompt starts with the same one, so the
+   person can cancel a prompt that something else caused. What somebody else
+   wrote (a task, file names, a note) comes last, in quotes.
 2. `approval.wait` waits for the answer: `{}` when the person approved.
 3. The client makes the call on the same connection within 1 minute.
+
+`approval.cancel` withdraws an open prompt, or takes back an approval that was
+given and not used.
 
 - **What counts is the canonical form** of the params: decoded into the
   method's own type and encoded again. The prompt, the approval and the call
@@ -241,11 +245,15 @@ password. Everywhere else both methods answer `hello_unavailable`.
   case and one that comes twice (`bad_request`).
 - An approval is for one connection, one method and those exact params. It is
   used once, and it never opens the 10-minute password window.
+  `approval.start` closes that window if it was open on the connection.
 - When the call comes, the daemon builds the text again. If it is not the
   text the person saw (a machine was renamed, a folder now leads elsewhere),
   the call fails with `approval_changed`. The call runs with what the prompt
   named: the folder with its links followed, the machine's ID in place of its
-  alias.
+  alias, the very session that had the name.
+- **The kill switch ends approvals.** One from before a `kill` fails with
+  `approval_changed`, also after a `resume`, and so do its follow-ups with
+  `auth_required`. `resume` can only be approved while the switch is on.
 - **Methods that can be approved:** `pair.start`, `join.start`,
   `pair.finalize`, `approvals.list`, `approvals.decide`, `link.decide` (to
   accept), `link.permit`, `link.connect_as`, `allow_path.add`, `resume` and
@@ -254,9 +262,15 @@ password. Everywhere else both methods answer `hello_unavailable`.
   connection for that pairing. After an approved `approvals.list`,
   `approvals.decide` with `approve: false` works on that connection for 10
   minutes. `pair.finalize`, and each task that is approved, need their own.
-- **Nothing is cut short.** A task or note longer than 280 characters, or one
-  with characters a person cannot see, fails with `hello_too_long`; so does
-  such a folder path. The password still works.
+- **What does not fit is refused.** These fail with `hello_too_long`, and the
+  password still works: a task or note longer than 280 characters, a prompt
+  longer than 600 characters in all, text or a path with characters a person
+  cannot see, and a folder path with a quotation mark of any kind or two
+  spaces in a row. Text is not shown letter by letter: line breaks and runs of
+  spaces show as one space, and runs of quotation marks as one apostrophe. The
+  names of a task's files are left out when they do not fit or cannot be
+  shown; the prompt then says how many files there are and that they are not
+  shown.
 - **Limits.** One prompt at a time (`hello_busy`), open for at most 2
   minutes. After 3 prompts in a row that were not approved, `hello_blocked`
   for 15 minutes. Closing the connection withdraws its prompt. That does not
@@ -264,8 +278,11 @@ password. Everywhere else both methods answer `hello_unavailable`.
   and 5 such prompts within 15 minutes block Hello for 15 minutes too. The
   limits survive a daemon restart, and a prompt that a restart cut off counts
   as withdrawn. How each prompt ended is written to the audit log
-  (`hello_prompt`), without its text.
+  (`hello_prompt`), without its text, and refused ones at most once a minute
+  per reason.
 - Only a human connection (section 3.1) may ask, never a managed run.
+- A link accepted or raised this way has `authority` `hello` in the audit
+  log, not `password`.
 
 ## 5. Methods
 
@@ -279,6 +296,7 @@ run's connection may call it.
 | Method | Gate | While killed | From a managed run |
 |---|---|---|---|
 | `allow_path.add` | password | no | no |
+| `approval.cancel` | nothing | yes | no |
 | `approval.start` | nothing | yes | no |
 | `approval.wait` | nothing | yes | no |
 | `approvals.decide` | password | no | no |
@@ -532,6 +550,7 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | `auth.unlock` | `{password}` | `{expires_at}` |
 | `approval.start` | `{method, params?}` | `{id, number}` |
 | `approval.wait` | `{id}` | `{}` |
+| `approval.cancel` | `{id}` | `{}` |
 | `pair.start` | `{}` | `{pending_id, code}` |
 | `pair.await` | `{pending_id}` | `{pending_id, suggested_name, machine_id}` |
 | `join.start` | `{code}` | `{pending_id, suggested_name, machine_id}` |
@@ -545,8 +564,9 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | `audit.read` | `{limit}` | `{events: [Event]}` |
 | `daemon.shutdown` | `{}` | `{}` |
 
-- **`approval.start`** and **`approval.wait`**: section 4.1. An `id` works on
-  the connection that got it, once; any other is `not_found`.
+- **`approval.start`**, **`approval.wait`** and **`approval.cancel`**: section
+  4.1. An `id` works on the connection that got it, once; any other is
+  `not_found`.
 - **`machines`** is `peer.list` under its v2 name, with this machine
   (`local`, section 6.2) first.
 - **`peer.pause`** stops traffic both ways and closes every link with the

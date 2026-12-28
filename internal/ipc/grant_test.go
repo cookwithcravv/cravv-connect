@@ -46,7 +46,7 @@ func allow(t *testing.T, s *Server, cs *ConnState, method, params string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cs.Grant(method, c, func(context.Context) (json.RawMessage, error) { return c, nil }, GrantTTL)
+	cs.Grant(method, c, func(context.Context) (Approved, error) { return Approved{Params: c}, nil }, GrantTTL)
 }
 
 const autoParams = `{"link":3,"permission":"tasks-auto"}`
@@ -160,7 +160,7 @@ func TestGrantNeedsSameConnection(t *testing.T) {
 	}
 	// The mark on a request counts for its own connection only.
 	a, b := NewConnState(clock), NewConnState(clock)
-	if ctx := withAuthorization(context.Background(), a, true); !Authorized(ctx, a) || Authorized(ctx, b) || Granted(ctx, b) {
+	if ctx := withAuthorization(context.Background(), authorization{cs: a, granted: true}); !Authorized(ctx, a) || Authorized(ctx, b) || Granted(ctx, b) {
 		t.Fatal("the authorization of one connection counted for another")
 	}
 }
@@ -208,7 +208,7 @@ func TestGrantRechecksAtUse(t *testing.T) {
 	cs := NewConnState(clock)
 	c, _ := s.Canonical(permitMethod, json.RawMessage(autoParams))
 	changed := errors.New("changed")
-	cs.Grant(permitMethod, c, func(context.Context) (json.RawMessage, error) { return nil, changed }, GrantTTL)
+	cs.Grant(permitMethod, c, func(context.Context) (Approved, error) { return Approved{}, changed }, GrantTTL)
 	if _, err := callWith(s, cs, permitMethod, autoParams); err == nil || err.Error() != "changed" {
 		t.Fatalf("failed recheck: %v", err)
 	}
@@ -216,7 +216,7 @@ func TestGrantRechecksAtUse(t *testing.T) {
 		t.Fatalf("after a failed recheck: %v, want auth_required", err)
 	}
 	pinned := json.RawMessage(`{"link":3,"permission":"pinned"}`)
-	cs.Grant(permitMethod, c, func(context.Context) (json.RawMessage, error) { return pinned, nil }, GrantTTL)
+	cs.Grant(permitMethod, c, func(context.Context) (Approved, error) { return Approved{Params: pinned}, nil }, GrantTTL)
 	if got, err := callWith(s, cs, permitMethod, autoParams); err != nil || got != string(pinned) {
 		t.Fatalf("handler got %s, %v", got, err)
 	}
@@ -251,15 +251,28 @@ func TestManagedRunsCannotUseApprovals(t *testing.T) {
 	ok := func(context.Context, *ConnState, json.RawMessage) (any, error) { return nil, nil }
 	s.Register(MethodApprovalStart, ok, GateAllowWhenKilled)
 	s.Register(MethodApprovalWait, ok, GateAllowWhenKilled)
+	s.Register(MethodApprovalCancel, ok, GateAllowWhenKilled)
 	bound, unbound := NewConnState(clock), NewConnState(clock)
 	bound.SetRunBound("/p")
 	unbound.setFromRun()
 	for name, cs := range map[string]*ConnState{"bound": bound, "unbound": unbound} {
 		allow(t, s, cs, permitMethod, autoParams)
-		for _, m := range []string{MethodApprovalStart, MethodApprovalWait, permitMethod} {
+		for _, m := range []string{MethodApprovalStart, MethodApprovalWait, MethodApprovalCancel, permitMethod} {
 			if _, err := callWith(s, cs, m, autoParams); !errors.Is(err, core.ErrNotPermitted) {
 				t.Errorf("%s run, %s: %v, want not_permitted", name, m, err)
 			}
 		}
+	}
+}
+
+func TestDropGrantsAndLock(t *testing.T) {
+	s, clock := grantServer()
+	cs := NewConnState(clock)
+	allow(t, s, cs, permitMethod, autoParams)
+	cs.DropGrants()
+	cs.Unlock(core.UnlockTTL)
+	cs.Lock()
+	if _, err := callWith(s, cs, permitMethod, autoParams); !errors.Is(err, core.ErrAuthRequired) {
+		t.Fatalf("after dropping and locking: %v", err)
 	}
 }

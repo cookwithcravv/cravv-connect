@@ -23,9 +23,10 @@ func (h *handlers) pairStart(ctx context.Context, cs *ipc.ConnState, _ ipc.Empty
 	if ipc.Granted(ctx, cs) {
 		// The approval covers waiting for the other machine, for this pairing.
 		// How long that works is up to the pairing; this only has to outlast it.
+		kills := h.p.Control.Kills()
 		cs.AllowCalls(ipc.MethodPairAwait, func(canonical json.RawMessage) bool {
 			var p ipc.PairAwaitParams
-			return json.Unmarshal(canonical, &p) == nil && p.PendingID == res.PendingID
+			return h.p.Control.Kills() == kills && json.Unmarshal(canonical, &p) == nil && p.PendingID == res.PendingID
 		}, 2*core.RoomTTL)
 	}
 	return res, nil

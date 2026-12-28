@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -36,6 +37,8 @@ type KillSwitch struct {
 	killed  atomic.Bool // fully on: nothing is sent
 	killing atomic.Bool // Kill in progress: the BeforeKill flush may still send
 	hooks   KillHooks
+	// kills counts the calls of Kill, also those while the switch is on.
+	kills atomic.Uint64
 }
 
 // NewKillSwitch loads the persisted state.
@@ -80,6 +83,9 @@ func (k *KillSwitch) Settle() {
 // Kill turns the switch on. The state is persisted first so it survives a
 // crash in the middle; a second Kill is a no-op.
 func (k *KillSwitch) Kill(ctx context.Context) error {
+	// Before the lock: a ResumeIf that has it either sees this kill and
+	// refuses, or is over before the kill goes on.
+	k.kills.Add(1)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.killed.Load() {
@@ -101,6 +107,24 @@ func (k *KillSwitch) Kill(ctx context.Context) error {
 	return nil
 }
 
+// Kills returns how often Kill was called since the daemon started. An
+// approval from before a kill must not outlive it.
+func (k *KillSwitch) Kills() uint64 { return k.kills.Load() }
+
+// ErrKilledSince: the kill switch was turned on again after the approval.
+var ErrKilledSince = errors.New("the kill switch was turned on after this was approved: start again")
+
+// ResumeIf is Resume for a person who approved it when Kills was kills. A
+// kill since then stands.
+func (k *KillSwitch) ResumeIf(ctx context.Context, kills uint64) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.kills.Load() != kills {
+		return ErrKilledSince
+	}
+	return k.resumeLocked(ctx)
+}
+
 // Resume turns the switch off. It is a human-only action: unlocked must be
 // true (set by the IPC layer after auth.unlock), otherwise core.ErrAuthRequired.
 func (k *KillSwitch) Resume(ctx context.Context, unlocked bool) error {
@@ -109,6 +133,10 @@ func (k *KillSwitch) Resume(ctx context.Context, unlocked bool) error {
 	}
 	k.mu.Lock()
 	defer k.mu.Unlock()
+	return k.resumeLocked(ctx)
+}
+
+func (k *KillSwitch) resumeLocked(ctx context.Context) error {
 	if !k.killed.Load() {
 		return nil
 	}

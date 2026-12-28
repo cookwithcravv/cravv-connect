@@ -715,14 +715,19 @@ func (s *TaskService) PendingApprovals(ctx context.Context) (int, error) {
 }
 
 // Held returns the task Decide would decide on, and its link. It fails when
-// there is nothing to decide.
-func (s *TaskService) Held(ctx context.Context, id string) (store.Task, store.Link, error) {
+// there is nothing to decide, or when it is to be approved and cannot be.
+func (s *TaskService) Held(ctx context.Context, id string, approve bool) (store.Task, store.Link, error) {
 	t, err := s.heldTask(ctx, id)
 	if err != nil {
 		return t, store.Link{}, err
 	}
 	if t.Direction != store.TaskInbound || t.State != core.TaskAwaitingApproval {
 		return t, store.Link{}, fmt.Errorf("task %s is not waiting for a decision: %w", id, core.ErrBadTransition)
+	}
+	if approve {
+		if err := s.checkLinkForApproval(ctx, t); err != nil {
+			return t, store.Link{}, err
+		}
 	}
 	l, err := s.d.Lookup.GetLink(ctx, t.Peer, t.LinkID)
 	if err != nil {

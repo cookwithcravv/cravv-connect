@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
@@ -17,14 +18,20 @@ import (
 // prompt is open:
 //
 //  1. The form's Windows Hello button. The action runs, and its one gated
-//     call becomes approval.start. The answer is a page with the number and
+//     call becomes approval.start; the call itself is not made, whatever the
+//     connection may do without it. The answer is a page with the number and
 //     the same form again, hidden, which the script submits at once.
 //  2. That form. It waits for the person's answer and runs the action again
 //     on the same daemon connection, where the daemon now lets that one
-//     call through.
+//     call through. It must be the same call: a pairing's connection may
+//     still be unlocked by the password that started it, and that must not
+//     carry another one.
 //
 // Between them the connection stays with the browser session. The page only
 // gets a random name for it.
+
+// withdrawTimeout bounds how long taking a prompt back may take.
+const withdrawTimeout = 5 * time.Second
 
 const (
 	helloField  = "hello"        // names the open prompt in the second request
@@ -44,6 +51,7 @@ type helloStep struct {
 	owned   bool // c is only for this action; else it is a pairing's
 	id      string
 	number  string
+	call    string // the approved call: method and params
 	path    string // the action
 	token   string
 	expires time.Time
@@ -62,22 +70,18 @@ func (rq *Request) askHello(c Caller, owned bool) *helloConn {
 	return &helloConn{Caller: c, rq: rq, owned: owned}
 }
 
-// helloConn turns the first call that needs an approval into a prompt.
+// helloConn turns the action's call into a prompt for it.
 type helloConn struct {
 	Caller
 	rq    *Request
 	owned bool
 }
 
-func (h *helloConn) Call(ctx context.Context, method string, params, result any) error {
-	err := h.Caller.Call(ctx, method, params, result)
-	if !errors.Is(err, core.ErrAuthRequired) || h.rq.pending != nil {
-		return err
+func (h *helloConn) Call(ctx context.Context, method string, params, _ any) error {
+	if h.rq.pending != nil {
+		return errHelloPending
 	}
-	if params == nil {
-		params = ipc.Empty{}
-	}
-	raw, err := json.Marshal(params)
+	raw, err := callParams(params)
 	if err != nil {
 		return err
 	}
@@ -86,10 +90,44 @@ func (h *helloConn) Call(ctx context.Context, method string, params, result any)
 		return err
 	}
 	h.rq.pending = &helloStep{
-		c: h.Caller, owned: h.owned, id: r.ID, number: r.Number, path: h.rq.HTTP.URL.Path,
+		c: h.Caller, owned: h.owned, id: r.ID, number: r.Number, call: method + " " + string(raw), path: h.rq.HTTP.URL.Path,
 		expires: h.rq.srv.clock.Now().Add(HelloTTL),
 	}
 	return errHelloPending
+}
+
+func callParams(params any) (json.RawMessage, error) {
+	if params == nil {
+		params = ipc.Empty{}
+	}
+	return json.Marshal(params)
+}
+
+// approvedConn runs the approved call first, and refuses any other in its
+// place.
+type approvedConn struct {
+	Caller
+	st   *helloStep
+	mu   sync.Mutex
+	done bool
+}
+
+func (a *approvedConn) Call(ctx context.Context, method string, params, result any) error {
+	a.mu.Lock()
+	first := !a.done
+	a.done = true
+	a.mu.Unlock()
+	if first {
+		raw, err := callParams(params)
+		if err != nil {
+			return err
+		}
+		if method+" "+string(raw) != a.st.call {
+			a.st.withdraw()
+			return core.ErrAuthRequired
+		}
+	}
+	return a.Caller.Call(ctx, method, params, result)
 }
 
 // Close closes the connection, unless the open prompt keeps it or it is a
@@ -159,13 +197,25 @@ func (rq *Request) helloAnswer(ctx context.Context, on Caller) (Caller, error) {
 		return nil, err
 	}
 	rq.passwordOK, rq.viaHello = true, true
-	return st.c, nil
+	return &approvedConn{Caller: st.c, st: st}, nil
 }
 
+// close ends the prompt: with its connection, or on a pairing's connection,
+// which goes on, by its ID.
 func (st *helloStep) close() {
 	if st.owned {
 		st.c.Close()
+		return
 	}
+	// Not in the way of the caller, which may hold the session's lock.
+	go st.withdraw()
+}
+
+// withdraw takes back the prompt, or an approval that was not used.
+func (st *helloStep) withdraw() {
+	ctx, cancel := context.WithTimeout(context.Background(), withdrawTimeout)
+	defer cancel()
+	_ = st.c.Call(ctx, ipc.MethodApprovalCancel, ipc.ApprovalWaitParams{ID: st.id}, nil)
 }
 
 // setHello keeps st. It returns false if the session has ended.

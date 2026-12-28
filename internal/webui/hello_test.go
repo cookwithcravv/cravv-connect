@@ -21,10 +21,11 @@ func init() { ipc.RegisterErrorKind(hello.ErrCancelled, ipc.KindHelloCancelled) 
 
 // person answers the prompts of a fakeDaemon.
 type person struct {
-	mu     sync.Mutex
-	asked  []string // "method params"
-	answer chan error
-	grants map[string]func()
+	mu        sync.Mutex
+	asked     []string // "method params"
+	cancelled []string // prompt IDs
+	answer    chan error
+	grants    map[string]func()
 }
 
 func (p *person) prompts() []string {
@@ -56,7 +57,7 @@ func withHello(fd *fakeDaemon) *person {
 		defer p.mu.Unlock()
 		p.asked = append(p.asked, sp.Method+" "+string(c))
 		p.grants["A"] = func() {
-			cs.Grant(sp.Method, c, func(context.Context) (json.RawMessage, error) { return c, nil }, ipc.GrantTTL)
+			cs.Grant(sp.Method, c, func(context.Context) (ipc.Approved, error) { return ipc.Approved{Params: c}, nil }, ipc.GrantTTL)
 			switch sp.Method { // the daemon does this in the handlers
 			case ipc.MethodPairStart:
 				cs.AllowCalls(ipc.MethodPairAwait, func(json.RawMessage) bool { return true }, time.Hour)
@@ -78,6 +79,13 @@ func withHello(fd *fakeDaemon) *person {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
+	}), ipc.GateAllowWhenKilled)
+	fd.srv.Register(ipc.MethodApprovalCancel, ipc.Typed(func(_ context.Context, cs *ipc.ConnState, wp ipc.ApprovalWaitParams) (any, error) {
+		cs.DropGrants()
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.cancelled = append(p.cancelled, wp.ID)
+		return nil, nil
 	}), ipc.GateAllowWhenKilled)
 	return p
 }

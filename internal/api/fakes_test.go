@@ -17,6 +17,7 @@ import (
 type world struct {
 	mu           sync.Mutex
 	killed       bool
+	kills        uint64
 	password     string
 	peers        map[string]store.Peer
 	inbox        []ipc.InboxView
@@ -252,7 +253,17 @@ func (f fControl) Kill(context.Context) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.killed = true
+	f.kills++
 	return nil
+}
+func (f fControl) Kills() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.kills
+}
+func (f fControl) ResumeApproved(ctx context.Context, target string) error {
+	f.record("resume approved " + target)
+	return f.Resume(ctx, true)
 }
 func (f fControl) Resume(_ context.Context, unlocked bool) error {
 	if !unlocked {

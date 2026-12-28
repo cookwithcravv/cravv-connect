@@ -7,6 +7,7 @@ package app
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/api"
@@ -116,7 +117,7 @@ func (a tasks) Approvals(ctx context.Context) ([]store.Task, error) {
 	return out, nil
 }
 func (a tasks) Decide(ctx context.Context, id string, approve, unlocked bool) error {
-	return a.d.Tasks().Decide(ctx, id, approve, authority(unlocked))
+	return a.d.Tasks().Decide(ctx, id, approve, authority(ctx, unlocked))
 }
 
 type files struct{ d *daemon.Daemon }
@@ -191,6 +192,14 @@ type control struct{ d *daemon.Daemon }
 
 func (a control) Killed() bool                   { return a.d.Kill().Killed() }
 func (a control) Kill(ctx context.Context) error { return a.d.Kill().Kill(ctx) }
+func (a control) Kills() uint64                  { return a.d.Kill().Kills() }
+func (a control) ResumeApproved(ctx context.Context, target string) error {
+	kills, err := strconv.ParseUint(target, 10, 64)
+	if err != nil {
+		return daemon.ErrKilledSince
+	}
+	return a.d.Kill().ResumeIf(ctx, kills)
+}
 func (a control) Resume(ctx context.Context, unlocked bool) error {
 	return a.d.Kill().Resume(ctx, unlocked)
 }

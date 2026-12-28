@@ -104,6 +104,13 @@ func (c *ConnState) Unlock(ttl time.Duration) time.Time {
 	return c.unlockedUntil
 }
 
+// Lock closes the password window.
+func (c *ConnState) Lock() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.unlockedUntil = time.Time{}
+}
+
 // Unlocked reports whether the password window is open right now.
 func (c *ConnState) Unlocked() bool {
 	c.mu.Lock()

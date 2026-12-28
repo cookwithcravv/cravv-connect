@@ -113,8 +113,12 @@ func (a discovery) Sessions(ctx context.Context, session, machine string) (ipc.S
 // links adapts the daemon's LinkService to api.LinkPort.
 type links struct{ d *daemon.Daemon }
 
-func authority(unlocked bool) daemon.Authority {
-	if unlocked {
+// authority says how a person allowed the request ctx belongs to.
+func authority(ctx context.Context, unlocked bool) daemon.Authority {
+	switch {
+	case unlocked && ipc.ByApproval(ctx):
+		return daemon.AuthHello
+	case unlocked:
 		return daemon.AuthPassword
 	}
 	return daemon.AuthNone
@@ -208,7 +212,7 @@ func (a links) Permit(ctx context.Context, num int64, perm string, unlocked bool
 	if err != nil {
 		return ipc.LinkView{}, err
 	}
-	return a.result(ctx)(a.d.Links().SetPermission(ctx, "", num, p, authority(unlocked)))
+	return a.result(ctx)(a.d.Links().SetPermission(ctx, "", num, p, authority(ctx, unlocked)))
 }
 
 func (a links) Decide(ctx context.Context, sessionID string, num int64, accept bool, perm string, unlocked bool) (ipc.LinkView, error) {
@@ -219,5 +223,5 @@ func (a links) Decide(ctx context.Context, sessionID string, num int64, accept b
 			return ipc.LinkView{}, err
 		}
 	}
-	return a.result(ctx)(a.d.Links().DecideFor(ctx, sessionID, num, accept, p, authority(unlocked)))
+	return a.result(ctx)(a.d.Links().DecideFor(ctx, sessionID, num, accept, p, authority(ctx, unlocked)))
 }

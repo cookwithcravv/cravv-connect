@@ -109,9 +109,13 @@ func (u uiHandlers) connectAs(ctx context.Context, cs *ipc.ConnState, p ipc.Link
 			return nil, err
 		}
 	}
-	id, err := u.p.Local.OpenByName(ctx, p.Session)
-	if err != nil {
-		return nil, err
+	// An approval was for one session, which the name may not mean any more.
+	id := ipc.ApprovedTarget(ctx)
+	if !ipc.Granted(ctx, cs) {
+		var err error
+		if id, err = u.p.Local.OpenByName(ctx, p.Session); err != nil {
+			return nil, err
+		}
 	}
 	return u.p.Links.Connect(ctx, id, p.Target, p.Permission, p.Note)
 }

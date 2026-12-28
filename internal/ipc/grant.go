@@ -31,6 +31,9 @@ const (
 	MethodApprovalStart = "approval.start"
 	// MethodApprovalWait waits for the person's answer.
 	MethodApprovalWait = "approval.wait"
+	// MethodApprovalCancel withdraws the prompt, or the approval if it was
+	// given and not used.
+	MethodApprovalCancel = "approval.cancel"
 )
 
 // ApprovalStartParams is the call to approve.
@@ -46,13 +49,23 @@ type ApprovalStartResult struct {
 	Number string `json:"number"`
 }
 
+// ApprovalWaitParams names a prompt this connection started (approval.wait
+// and approval.cancel).
 type ApprovalWaitParams struct {
 	ID string `json:"id"`
 }
 
 // Recheck runs when a grant is used. It fails when what was approved is no
-// longer what the call would do, and returns the params the call runs with.
-type Recheck func(ctx context.Context) (json.RawMessage, error)
+// longer what the call would do.
+type Recheck func(ctx context.Context) (Approved, error)
+
+// Approved is what an approved call runs with.
+type Approved struct {
+	Params json.RawMessage // what the handler gets
+	// Target is what the approval was about, in the daemon's own terms: a
+	// session's ID where the params only have its name.
+	Target string
+}
 
 type grant struct {
 	method  string
@@ -113,16 +126,37 @@ func (c *ConnState) callAllowed(method string, canonical json.RawMessage) bool {
 	})
 }
 
+// DropGrants takes back every approval that was not used yet.
+func (c *ConnState) DropGrants() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.grants = nil
+}
+
 type authorizationKey struct{}
 
 // authorization marks the context of one request on one connection.
 type authorization struct {
 	cs      *ConnState
 	granted bool // by a one-shot grant, not as a follow-up
+	target  string
 }
 
-func withAuthorization(ctx context.Context, cs *ConnState, granted bool) context.Context {
-	return context.WithValue(ctx, authorizationKey{}, authorization{cs: cs, granted: granted})
+func withAuthorization(ctx context.Context, a authorization) context.Context {
+	return context.WithValue(ctx, authorizationKey{}, a)
+}
+
+// ByApproval reports whether an approval, not the password, allowed the
+// request ctx belongs to.
+func ByApproval(ctx context.Context) bool {
+	_, ok := ctx.Value(authorizationKey{}).(authorization)
+	return ok
+}
+
+// ApprovedTarget is Approved.Target of the grant this request used up.
+func ApprovedTarget(ctx context.Context) string {
+	a, _ := ctx.Value(authorizationKey{}).(authorization)
+	return a.target
 }
 
 // Authorized reports whether a person allowed this request: the password
@@ -233,14 +267,14 @@ func (s *Server) authorize(ctx context.Context, cs *ConnState, method string, ra
 		return ctx, raw, nil // the gate and the handler answer it
 	}
 	if g, ok := cs.takeGrant(method, canonical); ok {
-		params, err := g.recheck(ctx)
+		now, err := g.recheck(ctx)
 		if err != nil {
 			return ctx, raw, err
 		}
-		return withAuthorization(ctx, cs, true), params, nil
+		return withAuthorization(ctx, authorization{cs: cs, granted: true, target: now.Target}), now.Params, nil
 	}
 	if cs.callAllowed(method, canonical) {
-		return withAuthorization(ctx, cs, false), canonical, nil
+		return withAuthorization(ctx, authorization{cs: cs}), canonical, nil
 	}
 	return ctx, raw, nil
 }

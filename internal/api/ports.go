@@ -131,7 +131,12 @@ type PairingPort interface {
 type ControlPort interface {
 	Killed() bool
 	Kill(ctx context.Context) error
+	// Kills counts the kills since the daemon started.
+	Kills() uint64
 	Resume(ctx context.Context, unlocked bool) error
+	// ResumeApproved resumes unless there was a kill after the approval,
+	// whose target (Approval.Target) says when that was.
+	ResumeApproved(ctx context.Context, target string) error
 	AddAllowPath(ctx context.Context, dir string, unlocked bool) error
 	// AddResolvedAllowPath stores exactly dir, a folder approved by its
 	// resolved path, and refuses it when it leads elsewhere by now.
@@ -177,6 +182,7 @@ type AuthPort interface {
 type Approval struct {
 	Text   string
 	Params json.RawMessage
+	Target string // see ipc.Approved
 }
 
 // ApprovalPort asks the person at this machine to approve one call.
@@ -188,6 +194,8 @@ type ApprovalPort interface {
 	// Start shows text and a number; onApprove runs if the person approves.
 	Start(conn uint64, method, text string, onApprove func() error) (id, number string, err error)
 	Wait(ctx context.Context, conn uint64, id string) error
+	// Cancel withdraws a prompt; once it returned nil, onApprove will not run.
+	Cancel(ctx context.Context, conn uint64, id string) error
 	// ConnClosed withdraws the prompt of a connection that ended.
 	ConnClosed(conn uint64)
 }

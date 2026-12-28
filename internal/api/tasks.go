@@ -102,9 +102,10 @@ func (h *handlers) approvalsList(ctx context.Context, cs *ipc.ConnState, _ ipc.E
 	if ipc.Granted(ctx, cs) {
 		// Who may see the list may deny what is on it. Approving a task needs
 		// an approval that shows that task.
+		kills := h.p.Control.Kills()
 		cs.AllowCalls(ipc.MethodApprovalsDecide, func(canonical json.RawMessage) bool {
 			var p ipc.ApprovalsDecideParams
-			return json.Unmarshal(canonical, &p) == nil && !p.Approve
+			return h.p.Control.Kills() == kills && json.Unmarshal(canonical, &p) == nil && !p.Approve
 		}, core.UnlockTTL)
 	}
 	return out, nil

@@ -120,6 +120,7 @@ func TestEveryMethodRegisteredWithGate(t *testing.T) {
 		ipc.MethodApprovalsList:   ipc.GateUnlock,
 		ipc.MethodApprovalStart:   ipc.GateAllowWhenKilled,
 		ipc.MethodApprovalWait:    ipc.GateAllowWhenKilled,
+		ipc.MethodApprovalCancel:  ipc.GateAllowWhenKilled,
 		ipc.MethodApprovalsDecide: ipc.GateUnlock,
 		ipc.MethodFilesList:       ipc.GateNone,
 		ipc.MethodAllowPathAdd:    ipc.GateUnlock,
