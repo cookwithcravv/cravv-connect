@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 )
@@ -72,6 +73,7 @@ func testUnreachable(t *testing.T, dial func(context.Context) (Caller, error), w
 			var errb strings.Builder
 			env.Stderr = &errb
 			env.Dial = dial
+			env.GOOS = "windows" // these daemons exist only there
 			env.Setup = &fakeSystem{healthy: map[string]bool{"https://relay.example.com": true}}
 			env.Spawn = func(string, []string, string) (<-chan struct{}, error) {
 				t.Error("a second daemon was started")
@@ -121,4 +123,45 @@ func TestStartDaemonMeetsOneWithOtherRights(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.check(t, "")
+}
+
+// silentCaller is a connection to a daemon that accepts and never answers.
+type silentCaller struct{ calls *int }
+
+func (c silentCaller) Call(ctx context.Context, _ string, _, _ any) error {
+	*c.calls++
+	<-ctx.Done()
+	return ctx.Err()
+}
+func (silentCaller) Close() error { return nil }
+
+// The check that setup starts with on Windows must not hang on such a daemon.
+// Elsewhere setup asks the daemon nothing before it needs it.
+func TestSetupDoesNotHangOnASilentDaemon(t *testing.T) {
+	defer func(d time.Duration) { setupCheckWait = d }(setupCheckWait)
+	setupCheckWait = 50 * time.Millisecond
+	for goos, want := range map[string]struct {
+		calls  int
+		stderr string
+	}{
+		"windows": {1, "error: " + noAnswerText + "\n"},
+		"darwin":  {0, "error: setup --join needs a join code (cravv-join:...): run `cravv-connect pair` on the other machine to show one\n"},
+		"linux":   {0, "error: setup --join needs a join code (cravv-join:...): run `cravv-connect pair` on the other machine to show one\n"},
+	} {
+		_, env, _ := newSignIn(t)
+		var errb strings.Builder
+		calls := 0
+		env.GOOS, env.Stderr = goos, &errb
+		env.Dial = func(context.Context) (Caller, error) { return silentCaller{&calls}, nil }
+		done := make(chan int, 1)
+		go func() { done <- Main([]string{"setup", "--join", "nonsense"}, env) }()
+		select {
+		case code := <-done:
+			if code != 1 || calls != want.calls || errb.String() != want.stderr {
+				t.Errorf("%s: %d, %d calls, %q", goos, code, calls, errb.String())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: setup hangs", goos)
+		}
+	}
 }

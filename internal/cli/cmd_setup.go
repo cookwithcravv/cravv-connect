@@ -59,6 +59,10 @@ func newSetupCmd(env *Env) *cobra.Command {
 // setupOnlineWait is how long setup waits for the daemon to reach the relay.
 var setupOnlineWait = 30 * time.Second
 
+// setupCheckWait is how long setup waits for a daemon to say anything
+// (checkWindow). Longer than the local connection waits for one to accept.
+var setupCheckWait = 10 * time.Second
+
 // setup runs the wizard. Each step checks what is already done, so running
 // it again only offers what is missing.
 type setup struct {
@@ -82,8 +86,7 @@ func runSetup(ctx context.Context, env *Env, o setupOptions) error {
 	if err != nil {
 		return err
 	}
-	// A daemon that refuses this window cannot be set up from it.
-	if _, err := daemonAnswers(ctx, env, nil); err != nil {
+	if err := checkWindow(ctx, env); err != nil {
 		return err
 	}
 	s := &setup{ctx: ctx, env: env, sys: env.setupSystem(), o: o, w: env.Stdout, paths: paths}
@@ -123,6 +126,22 @@ func runSetup(ctx context.Context, env *Env, o setupOptions) error {
 		err = s.hostFlow(cfg, configured)
 	}
 	return s.finishReset(cfg, err)
+}
+
+// checkWindow finds out on Windows, before setup changes anything, whether the
+// daemon can be set up from this window: one with other rights refuses it, and
+// one that hangs would never answer.
+func checkWindow(ctx context.Context, env *Env) error {
+	if env.goos() != "windows" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, setupCheckWait)
+	defer cancel()
+	up, err := daemonAnswers(ctx, env, nil)
+	if err == nil && !up && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ipc.ErrNoAnswer
+	}
+	return err
 }
 
 // stopForReset stops a running daemon before init writes the new relay; it
