@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -111,9 +112,17 @@ func TestPipeSecondListenerFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Nobody accepts yet: a daemon that is just starting.
-	if _, err := Listen(path); !errors.Is(err, ErrAlreadyRunning) {
+	// Nobody accepts yet: a daemon that is just starting, or one that hangs.
+	if _, err := Listen(path); !errors.Is(err, ErrNoAnswer) || errors.Is(err, ErrAlreadyRunning) {
 		t.Fatalf("second Listen before Accept: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := DialContext(ctx, path); !errors.Is(err, ErrNoAnswer) || errors.Is(err, ErrDaemonNotRunning) {
+		t.Fatalf("Dial before Accept: %v", err)
+	}
+	if Reachable(path) {
+		t.Fatal("reachable although nobody accepts")
 	}
 	go func() {
 		for {
@@ -200,8 +209,8 @@ func TestPipeRefusesForeignName(t *testing.T) {
 	}
 	defer ln.Close()
 	go ln.Accept()
-	if _, err := Dial(path); !errors.Is(err, errForeignPipe) {
-		t.Fatalf("Dial = %v, want errForeignPipe", err)
+	if _, err := Dial(path); !errors.Is(err, errForeignPipe) || !strings.Contains(err.Error(), "sandbox") {
+		t.Fatalf("Dial = %v, want errForeignPipe that names both reasons", err)
 	}
 	if _, err := Listen(path); !errors.Is(err, errForeignPipe) {
 		t.Fatalf("Listen = %v, want errForeignPipe", err)
@@ -299,35 +308,8 @@ func TestPipeKeepsWhatWasWrittenBeforeClose(t *testing.T) {
 	}
 }
 
-// The next daemon can listen although a client of the last one is still
-// there: it lets go of the pipe as soon as it notices the end.
-func TestPipeListenAfterServerLeavesClientOpen(t *testing.T) {
-	path := pipePathFor(t)
-	ln, err := Listen(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := NewServer(Options{})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { s.Serve(ctx, ln); close(done) }()
-	c, err := Dial(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-	cancel()
-	<-done
-	<-c.Done()
-	again, err := Listen(path)
-	if err != nil {
-		t.Fatalf("Listen while an old client is open: %v", err)
-	}
-	again.Close()
-}
-
-// A client that is stuck and never reads must not block the next daemon
-// either.
+// Windows frees the pipe's name with the daemon's last handle: a client that is
+// stuck and keeps its own end open does not block the next daemon.
 func TestPipeListenAfterServerLeavesStuckClient(t *testing.T) {
 	path := pipePathFor(t)
 	ln, err := Listen(path)

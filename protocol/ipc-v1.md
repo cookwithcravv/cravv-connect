@@ -22,9 +22,18 @@ daemon's registry and checked by `TestIPCDocMatchesRegistry` in `e2e/`.
   the peer credentials of every accepted connection (`LOCAL_PEERCRED` on
   macOS, `SO_PEERCRED` on Linux) and closes it at once unless the connecting
   process runs as the daemon's UID.
+- **Named pipe (Windows):** a byte-mode pipe called
+  `\\.\pipe\cravv-connect-<32 hex>` takes the place of the socket. The hex is
+  the first 16 bytes of SHA-256 over the user's SID, a zero byte and the
+  lower-cased state directory, as Windows itself spells it (short names,
+  junctions and links resolved). The pipe belongs to the user, who is the only
+  one with access, and refuses clients from other machines. The daemon also
+  checks the user of the client's process. A client checks who owns the pipe
+  before it sends anything: any user can create a pipe under a free name.
 - **Startup:** the daemon removes a stale socket left by a crash, refuses to
   replace anything that is not a socket, and refuses to start when another
-  daemon answers on it.
+  daemon answers on it. A pipe leaves nothing behind; the daemon refuses to
+  start when anything holds its name.
 - **Startup and stop:** the daemon writes `$CRAVV_HOME/daemon.pid` only after
   it owns the socket, and on exit removes it only if it still holds its own
   pid. `daemon.shutdown` stops it; `cravv-connect daemon stop` uses that and
@@ -55,6 +64,10 @@ A client that cannot connect reports:
 ```text
 daemon not running: run `cravv-connect daemon start`
 ```
+
+On Windows it says something else when the pipe exists: nothing answers on it,
+or this program may not use it. A program with administrator rights that a
+daemon without them refuses is told to use a normal terminal.
 
 ## 2. Messages
 

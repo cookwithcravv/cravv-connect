@@ -14,6 +14,11 @@ var ErrAlreadyRunning = errors.New("daemon already running")
 // unix socket nor a named pipe (an in-process net.Pipe): it has no peer process.
 var errNoPeerProcess = errors.New("not a socket or named pipe")
 
+// ErrNoAnswer is returned when something of this user holds the daemon's local
+// connection but does not accept: a daemon that is starting, or one that
+// hangs. It happens only on Windows; a unix socket queues the client.
+var ErrNoAnswer = errors.New("cravv-connect's local connection exists, but nothing answers on it")
+
 // errForeignPipe is returned when a program of another user holds the
 // daemon's pipe name. It happens only on Windows, where anyone can create a
 // pipe under any free name.
@@ -29,10 +34,14 @@ var ErrOtherRights = errors.New("the daemon is running without administrator rig
 
 // Listen opens the daemon's local connection at path (config.SocketPath): a
 // unix socket, or a named pipe on Windows. Only the current user can connect.
-// It returns ErrAlreadyRunning when a live daemon already listens there.
+// It returns ErrAlreadyRunning when a live daemon already answers there, and
+// ErrNoAnswer when something holds the place without answering.
 func Listen(path string) (net.Listener, error) { return listen(path) }
 
-// Reachable reports whether a daemon of this user answers at path.
+// Reachable reports whether a daemon of this user accepts a connection at path
+// within a second. False does not mean that no daemon runs: it may be starting
+// or hanging, or another user's program may hold the place. It says nothing
+// about whether the daemon would serve this process (see ErrOtherRights).
 func Reachable(path string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

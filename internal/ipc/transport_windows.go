@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -69,8 +68,8 @@ func listen(path string) (net.Listener, error) {
 	}
 }
 
-// whoHolds returns ErrAlreadyRunning or errForeignPipe when someone listens
-// at path, and nil when nobody does.
+// whoHolds returns ErrAlreadyRunning, ErrNoAnswer or errForeignPipe when
+// someone holds path, and nil when nobody does.
 func whoHolds(path string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -79,10 +78,8 @@ func whoHolds(path string) error {
 	case err == nil:
 		c.Close()
 		return ErrAlreadyRunning
-	case errors.Is(err, errForeignPipe):
+	case errors.Is(err, errForeignPipe), errors.Is(err, ErrNoAnswer):
 		return err
-	case errors.Is(err, context.DeadlineExceeded): // it exists, but is busy
-		return ErrAlreadyRunning
 	}
 	return nil
 }
@@ -103,8 +100,11 @@ func dial(ctx context.Context, path string) (net.Conn, error) {
 	// go-winio connects at the anonymous level, so the other side can never
 	// act as this user.
 	c, err := winio.DialPipeContext(ctx, path)
-	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		return nil, errForeignPipe // this user has access to its own pipes
+	switch {
+	case errors.Is(err, windows.ERROR_ACCESS_DENIED):
+		return nil, errPipeDenied{}
+	case errors.Is(err, context.DeadlineExceeded): // it exists, but every instance is busy
+		return nil, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 	if err != nil {
 		return nil, err
@@ -113,8 +113,20 @@ func dial(ctx context.Context, path string) (net.Conn, error) {
 		c.Close()
 		return nil, err
 	}
-	return &clientPipe{Conn: c, moreRights: moreRightsThanServer(c)}, nil
+	return &clientPipe{Conn: c, path: path, moreRights: moreRightsThanServer(c)}, nil
 }
+
+// errPipeDenied: this process may not open the pipe. It counts as another
+// user's, since a user's normal programs may open the user's own pipes. But a
+// sandbox can take that right from a program of the same user.
+type errPipeDenied struct{}
+
+func (errPipeDenied) Error() string {
+	return "Windows does not let this program use cravv-connect's local connection: " +
+		"the connection belongs to another user, or this program runs in a sandbox"
+}
+
+func (errPipeDenied) Unwrap() error { return errForeignPipe }
 
 func checkPipeOwner(c net.Conn, want *windows.SID) error {
 	h, ok := pipeHandle(c)
@@ -135,23 +147,23 @@ func checkPipeOwner(c net.Conn, want *windows.SID) error {
 	return nil
 }
 
-// clientPipe closes itself when the daemon has gone. Windows keeps a pipe's
-// name in use while anyone holds an end of it, so a client that only noticed
-// the end but stayed open would keep the next daemon from starting.
+// clientPipe is the client's end of the pipe. It remembers what refused needs.
 type clientPipe struct {
 	net.Conn
+	path       string
 	moreRights bool // this process is elevated and the daemon is not
 	answered   atomic.Bool
 }
 
 // refused explains a connection that ended: a daemon without administrator
 // rights may not read the user of a process that has them (verifyPeer), so it
-// closes the connection before it answers anything.
+// closes the connection before it answers anything. A daemon that stopped in
+// that moment looks the same, except that it is gone now.
 func (c *clientPipe) refused() error {
-	if c.moreRights && !c.answered.Load() {
-		return ErrOtherRights
+	if !c.moreRights || c.answered.Load() || !Reachable(c.path) {
+		return nil
 	}
-	return nil
+	return ErrOtherRights
 }
 
 // moreRightsThanServer reports whether this process has administrator rights
@@ -180,9 +192,6 @@ func (c *clientPipe) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
 	if n > 0 {
 		c.answered.Store(true)
-	}
-	if errors.Is(err, io.EOF) {
-		c.Conn.Close()
 	}
 	return n, err
 }

@@ -42,6 +42,15 @@ func TestSecondRunLeavesOpenSessionsAlone(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		go func() { // it answers, as a running daemon does
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				c.Close()
+			}
+		}()
 		sh, err := first.Shared().Share(ctx, 1, daemon.ShareRequest{Agent: "claude", ProjectDir: "/p", Name: "lead"})
 		if err != nil {
 			t.Fatal(err)

@@ -16,7 +16,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 )
 
@@ -176,17 +175,18 @@ func TestPipeElevatedClientNormalServer(t *testing.T) {
 	}
 }
 
-// ErrOtherRights is only for a client with more rights that the daemon closed
-// without an answer.
+// ErrOtherRights is only for a client with more rights that a running daemon
+// closed without an answer.
 func TestPipeRefusalSaysWhy(t *testing.T) {
 	for _, c := range []struct {
-		name                 string
-		moreRights, answered bool
-		want                 error
+		name                          string
+		moreRights, answered, stopped bool
+		want                          error
 	}{
-		{"more rights, no answer", true, false, ErrOtherRights},
-		{"more rights, served before", true, true, ErrClosed},
-		{"same rights", false, false, ErrClosed},
+		{"more rights, no answer", true, false, false, ErrOtherRights},
+		{"more rights, served before", true, true, false, ErrClosed},
+		{"more rights, but the daemon stopped", true, false, true, ErrClosed},
+		{"same rights", false, false, false, ErrClosed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			path := pipePathFor(t)
@@ -194,31 +194,42 @@ func TestPipeRefusalSaysWhy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithCancel(context.Background())
-			done := make(chan struct{})
-			go func() { pingServer(io.Discard).Serve(ctx, ln); close(done) }()
-			defer func() { cancel(); <-done }()
-			if !c.answered {
-				pretendToBe(t, otherSID(t)) // the daemon refuses every client
-			}
-			conn, err := winio.DialPipeContext(ctx, path)
+			defer ln.Close()
+			hold := make(chan struct{})
+			go func() { // refuses every client, the first one when told to
+				for first := true; ; first = false {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					if first {
+						<-hold
+					}
+					conn.Close()
+				}
+			}()
+			conn, err := dial(context.Background(), path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			cl := NewClient(&clientPipe{Conn: conn, moreRights: c.moreRights})
-			defer cl.Close()
-			callCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
-			defer stop()
-			err = cl.Call(callCtx, "ping", nil, nil)
-			if c.answered {
-				if err != nil {
-					t.Fatal(err)
+			pipe := conn.(*clientPipe)
+			pipe.moreRights = c.moreRights
+			pipe.answered.Store(c.answered)
+			if c.stopped {
+				go ln.Close()
+				// Close waits for nobody, but the name must be gone first.
+				for deadline := time.Now().Add(5 * time.Second); Reachable(path); time.Sleep(10 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("the listener did not close")
+					}
 				}
-				cancel() // the daemon stops
-				<-cl.Done()
-				err = cl.Call(callCtx, "ping", nil, nil)
 			}
-			if !errors.Is(err, c.want) {
+			cl := NewClient(pipe)
+			defer cl.Close()
+			close(hold)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if err := cl.Call(ctx, "ping", nil, nil); !errors.Is(err, c.want) {
 				t.Fatalf("Call = %v, want %v", err, c.want)
 			}
 		})

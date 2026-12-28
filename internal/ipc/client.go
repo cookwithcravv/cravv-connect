@@ -32,11 +32,12 @@ func Dial(socketPath string) (*Client, error) {
 
 // DialContext connects to the daemon socket. A missing socket or a refused
 // connection returns ErrDaemonNotRunning. On Windows it also refuses a pipe
-// that belongs to another user, before anything is sent.
+// that belongs to another user, before anything is sent, and returns
+// ErrNoAnswer for one that exists but accepts nobody.
 func DialContext(ctx context.Context, socketPath string) (*Client, error) {
 	conn, err := dial(ctx, socketPath)
 	if err != nil {
-		if errors.Is(err, errForeignPipe) {
+		if errors.Is(err, errForeignPipe) || errors.Is(err, ErrNoAnswer) {
 			return nil, err
 		}
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
