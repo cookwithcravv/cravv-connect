@@ -7,6 +7,7 @@ package app
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/api"
@@ -25,7 +26,7 @@ func Ports(d *daemon.Daemon) api.Ports {
 	return api.Ports{
 		Sessions: sessions{d}, Shared: shared{d}, Discovery: discovery{d}, Links: links{d}, Review: review{d}, Chat: chat{d}, Inbox: inbox{d}, Tasks: tasks{d}, Files: files{d},
 		Peers: peers{d}, Pairing: pairing{d}, Control: control{d}, Status: status{d},
-		Audit: auditReader{d}, Hook: hook{d}, Auth: guard{d},
+		Audit: auditReader{d}, Hook: hook{d}, Auth: guard{d}, Approval: approvals{d},
 	}
 }
 
@@ -116,7 +117,7 @@ func (a tasks) Approvals(ctx context.Context) ([]store.Task, error) {
 	return out, nil
 }
 func (a tasks) Decide(ctx context.Context, id string, approve, unlocked bool) error {
-	return a.d.Tasks().Decide(ctx, id, approve, authority(unlocked))
+	return a.d.Tasks().Decide(ctx, id, approve, authority(ctx, unlocked))
 }
 
 type files struct{ d *daemon.Daemon }
@@ -191,6 +192,14 @@ type control struct{ d *daemon.Daemon }
 
 func (a control) Killed() bool                   { return a.d.Kill().Killed() }
 func (a control) Kill(ctx context.Context) error { return a.d.Kill().Kill(ctx) }
+func (a control) Kills() uint64                  { return a.d.Kill().Kills() }
+func (a control) ResumeApproved(ctx context.Context, target string) error {
+	kills, err := strconv.ParseUint(target, 10, 64)
+	if err != nil {
+		return daemon.ErrKilledSince
+	}
+	return a.d.Kill().ResumeIf(ctx, kills)
+}
 func (a control) Resume(ctx context.Context, unlocked bool) error {
 	return a.d.Kill().Resume(ctx, unlocked)
 }
@@ -199,6 +208,10 @@ func (a control) ResetIdentity(ctx context.Context, unlocked bool) ([]string, er
 }
 func (a control) AddAllowPath(ctx context.Context, dir string, unlocked bool) error {
 	return a.d.AllowPaths().Add(ctx, dir, unlocked)
+}
+
+func (a control) AddResolvedAllowPath(ctx context.Context, dir string, unlocked bool) error {
+	return a.d.AllowPaths().AddResolved(ctx, dir, unlocked)
 }
 
 type status struct{ d *daemon.Daemon }
@@ -212,7 +225,7 @@ func (a status) Status(ctx context.Context) (ipc.StatusResult, error) {
 		Version: s.Version, MachineID: string(s.MachineID), DeviceName: s.DeviceName, RelayURL: s.RelayURL,
 		RelayConnected: s.RelayConnected, Killed: s.Killed, Sessions: s.Sessions,
 		OutboxPending: s.OutboxPending, OutboxHeld: s.OutboxHeld, InboxUnread: s.InboxUnread,
-		PendingApprovals: s.PendingApprovals, Errors: s.Errors,
+		PendingApprovals: s.PendingApprovals, Errors: s.Errors, Approval: s.Approval,
 		Peers: make([]ipc.PeerView, 0, len(s.Peers)),
 	}
 	for _, p := range s.Peers {

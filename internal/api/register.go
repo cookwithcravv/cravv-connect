@@ -66,6 +66,7 @@ func Register(s *ipc.Server, p Ports, clock core.Clock) {
 		h.registerControl,
 		h.registerStatus,
 		h.registerHook,
+		h.registerApproval,
 	} {
 		group(s)
 	}

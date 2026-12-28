@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -23,6 +24,10 @@ const (
 
 // Errors for invalid offer rules (the API maps them to bad_request).
 var (
+	// ErrNoManagedSessions refuses offers on Windows: a run could not be
+	// kept from the rest of the machine there.
+	ErrNoManagedSessions = errors.New("managed sessions are not available on Windows yet")
+
 	ErrBadOffer          = errors.New("invalid offer")
 	ErrBadFolder         = errors.New("folder not allowed")
 	ErrShellNotConfirmed = errors.New(`run mode shell lets the peer run commands as your user on this machine: type "shell" to confirm`)
@@ -124,6 +129,7 @@ type OfferService struct {
 	folders FolderRules
 	clock   core.Clock
 	audit   audit.Logger
+	goos    string // runtime.GOOS; tests set it
 
 	mu          sync.Mutex
 	observers   []OfferObserver
@@ -143,7 +149,7 @@ func NewOfferService(st store.OfferStore, peers PeerResolver, folders FolderRule
 	if lg == nil {
 		lg = audit.Nop{}
 	}
-	return &OfferService{store: st, peers: peers, folders: folders, clock: clock, audit: lg}
+	return &OfferService{store: st, peers: peers, folders: folders, clock: clock, audit: lg, goos: runtime.GOOS}
 }
 
 // AddObserver registers o for removed offers.
@@ -220,8 +226,19 @@ func (s *OfferService) build(in OfferInput, peer store.Peer) (store.Offer, error
 	return o, nil
 }
 
+// Unavailable returns ErrNoManagedSessions where offers cannot be made.
+func (s *OfferService) Unavailable() error {
+	if s.goos == "windows" {
+		return ErrNoManagedSessions
+	}
+	return nil
+}
+
 // Set creates or replaces the offer with in.Label for in.Peer. It needs AuthPassword.
 func (s *OfferService) Set(ctx context.Context, in OfferInput, auth Authority) (store.Offer, error) {
+	if err := s.Unavailable(); err != nil {
+		return store.Offer{}, err
+	}
 	if auth < AuthPassword {
 		return store.Offer{}, fmt.Errorf("editing offer rules: %w", core.ErrAuthRequired)
 	}
@@ -286,6 +303,9 @@ func (s *OfferService) find(ctx context.Context, peer core.MachineID, label stri
 // Remove deletes the peer's offer with label; its managed sessions close.
 // It needs AuthPassword.
 func (s *OfferService) Remove(ctx context.Context, peerName, label string, auth Authority) (store.Offer, error) {
+	if err := s.Unavailable(); err != nil {
+		return store.Offer{}, err
+	}
 	if auth < AuthPassword {
 		return store.Offer{}, fmt.Errorf("editing offer rules: %w", core.ErrAuthRequired)
 	}

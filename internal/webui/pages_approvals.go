@@ -39,13 +39,19 @@ func addApprovals(r *Registry) {
 	r.AddAction(Action{Path: "/approvals/tasks", Back: "/approvals", Run: showTasks})
 	r.AddAction(Action{Path: "/approvals/task", Back: "/approvals", Run: func(ctx context.Context, rq *Request) (Reply, error) {
 		id, approve := rq.Form("task_id"), rq.Form("decision") == "approve"
+		if h := rq.heldForDenial(); h != nil {
+			if err := h.c.Call(ctx, ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: id}, nil); err != nil {
+				return Reply{}, err
+			}
+			return rq.heldTasksPage(ctx, id, "Denied task "+id+"."), nil
+		}
 		if err := rq.WithPassword(ctx, func(c Conn) error {
 			return c.Call(ctx, ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: id, Approve: approve}, nil)
 		}); err != nil {
 			return Reply{}, err
 		}
 		if approve {
-			return Reply{Notice: "Approved task " + id + "."}, nil
+			return rq.heldTasksPage(ctx, id, "Approved task "+id+"."), nil
 		}
 		return Reply{Notice: "Denied task " + id + "."}, nil
 	}})
@@ -64,6 +70,7 @@ type approvalsData struct {
 	Requests    []linkRow
 	Tasks       []taskRow
 	TasksLocked bool
+	TasksHeld   bool // shown after Windows Hello: denying needs nothing more
 	Permissions []core.Permission
 }
 
@@ -87,19 +94,32 @@ func loadApprovals(ctx context.Context, rq *Request) (any, error) {
 // the tasks waiting for approval. They appear only in this answer; loading
 // the page again hides them.
 func showTasks(ctx context.Context, rq *Request) (Reply, error) {
-	var tasks ipc.ApprovalsListResult
-	if err := rq.WithPassword(ctx, func(c Conn) error {
-		return c.Call(ctx, ipc.MethodApprovalsList, nil, &tasks)
-	}); err != nil {
+	c, err := rq.gated(ctx)
+	if err != nil {
 		return Reply{}, err
 	}
+	var tasks ipc.ApprovalsListResult
+	if err := c.Call(ctx, ipc.MethodApprovalsList, nil, &tasks); err != nil {
+		c.Close()
+		return Reply{}, err
+	}
+	if !rq.viaHello {
+		c.Close()
+		return tasksPage(ctx, rq, tasks.Tasks, false)
+	}
+	rq.sess.holdTasks(&taskHold{c: c, tasks: tasks.Tasks, expires: rq.srv.clock.Now().Add(TaskHoldTTL)})
+	return tasksPage(ctx, rq, tasks.Tasks, true)
+}
+
+// tasksPage is the Approvals page with tasks on it.
+func tasksPage(ctx context.Context, rq *Request, tasks []ipc.ApprovalView, held bool) (Reply, error) {
 	data, err := loadApprovals(ctx, rq)
 	if err != nil {
 		return Reply{}, err
 	}
 	d := data.(approvalsData)
-	d.TasksLocked = false
-	for _, t := range tasks.Tasks {
+	d.TasksLocked, d.TasksHeld = false, held
+	for _, t := range tasks {
 		d.Tasks = append(d.Tasks, taskRow{ApprovalView: t, PreviewText: peerLines(t.Preview), FullText: peerLines(t.Full), Truncated: t.Preview != t.Full})
 	}
 	return Reply{Template: "approvals.html", Title: "Approvals", Data: d}, nil

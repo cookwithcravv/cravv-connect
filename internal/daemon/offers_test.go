@@ -55,6 +55,7 @@ func newOfferSvc(t *testing.T) (*OfferService, *offerEvents, store.Peer, string)
 	peer, _ := d2Peer(t, st, "mac")
 	rules, proj := offerTree(t)
 	svc := NewOfferService(st, offerPeers{st}, rules, core.NewFakeClock(d2Epoch), nil)
+	svc.goos = "linux"
 	ev := &offerEvents{}
 	svc.AddObserver(ev)
 	return svc, ev, peer, proj
@@ -258,5 +259,23 @@ func TestOfferSetNeedsClaude(t *testing.T) {
 	in.Label = "Bad Label"
 	if _, err := svc.Set(ctx, in, AuthPassword); !errors.Is(err, ErrBadOffer) {
 		t.Fatalf("bad label: %v", err)
+	}
+}
+
+func TestNoOffersOnWindows(t *testing.T) {
+	svc, _, _, proj := newOfferSvc(t)
+	ctx := context.Background()
+	svc.goos = "windows"
+	in := OfferInput{Peer: "mac", Label: "x", Folder: proj, Permission: core.PermMessages}
+	const want = "managed sessions are not available on Windows yet"
+	if _, err := svc.Set(ctx, in, AuthPassword); err == nil || err.Error() != want {
+		t.Errorf("Set = %v", err)
+	}
+	if _, err := svc.Remove(ctx, "mac", "x", AuthPassword); err == nil || err.Error() != want {
+		t.Errorf("Remove = %v", err)
+	}
+	svc.goos = "darwin"
+	if _, err := svc.Set(ctx, in, AuthPassword); err != nil {
+		t.Errorf("Set on macOS = %v", err)
 	}
 }

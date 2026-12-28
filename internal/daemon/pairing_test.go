@@ -215,6 +215,9 @@ func TestPairingFullExchange(t *testing.T) {
 	if _, err := bindcode.Parse(code); err != nil {
 		t.Fatalf("code %q does not parse: %v", code, err)
 	}
+	if _, err := a.svc.Proposal(pendingA); !errors.Is(err, ErrPairingInProgress) {
+		t.Fatalf("Proposal before the exchange = %v", err)
+	}
 	propB, err := b.svc.Join(ctx, code, true)
 	if err != nil {
 		t.Fatal(err)
@@ -222,6 +225,9 @@ func TestPairingFullExchange(t *testing.T) {
 	propA, err := a.svc.Await(ctx, pendingA)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got, err := a.svc.Proposal(pendingA); err != nil || got != propA {
+		t.Fatalf("Proposal = %+v, %v, want %+v", got, err, propA)
 	}
 	if propA.MachineID != b.id.MachineID() || propB.MachineID != a.id.MachineID() {
 		t.Fatal("proposals carry the wrong machine IDs")

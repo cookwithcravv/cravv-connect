@@ -12,10 +12,12 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/approve"
 	"github.com/cookwithcravv/cravv-connect/internal/audit"
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/keys"
 	"github.com/cookwithcravv/cravv-connect/internal/pake"
 	"github.com/cookwithcravv/cravv-connect/internal/privfile"
@@ -44,6 +46,7 @@ type Options struct {
 	Verifier auth.Verifier   // default auth.NewPAM(Config.PAMService or auth.DefaultPAMService())
 	Relay    RelayFactory    // default relayclient.New(Config.RelayURL); nil when no URL
 	Desktop  DesktopNotifier // default NewDesktopNotifier(Log)
+	Hello    hello.Asker     // default hello.New(), never available outside Windows
 	Log      *slog.Logger    // default discard
 
 	Username         string                                           // for the password Guard; default auth.CurrentUsername()
@@ -135,7 +138,13 @@ type selfTestResult struct{ warning string }
 // password refuses the start. One that fails for another reason (no PAM, a
 // PAM service error) cannot check passwords: every unlock fails, which is
 // safe, so the daemon starts and reports it in status instead.
+//
+// The Windows verifier gets no test: there it would be a failed logon that
+// counts toward the account's lockout policy (auth.SelfTestExempt).
 func selfTest(opts Options) (selfTestResult, error) {
+	if _, exempt := opts.Verifier.(auth.SelfTestExempt); exempt {
+		return selfTestResult{}, nil
+	}
 	err := auth.SelfTest(opts.Verifier, opts.Username)
 	switch {
 	case err == nil:
@@ -185,6 +194,9 @@ func normalize(o *Options) error {
 	}
 	if o.Desktop == nil {
 		o.Desktop = NewDesktopNotifier(o.Log)
+	}
+	if o.Hello == nil {
+		o.Hello = hello.New()
 	}
 	if o.Verifier == nil {
 		svc := o.Config.PAMService
@@ -264,6 +276,7 @@ func assemble(opts Options, db store.Store) (*Daemon, error) {
 	d.inbox.AddReadObserver(taskReader{d})
 	d.attend = NewAttentionService(AttentionDeps{Sessions: d.shared, Inbox: db, Links: db, Tasks: db, Peers: db, Changes: d.inbox})
 	d.shared.AddObserver(d.attend)
+	d.approvals = approve.New(opts.Hello, opts.Clock, lg, db)
 	d.codes = NewConfirmCodes(opts.Clock, opts.Desktop, WithCodeState(db))
 	d.hooks = NewHookService(d.shared, d.attend)
 	d.assembleManaged(db, lg)
@@ -361,6 +374,7 @@ func (d *Daemon) build(id *keys.Identity) *services {
 		Version: d.opts.Version, MachineID: id.MachineID(), DeviceName: d.opts.Config.DeviceName, RelayURL: d.opts.Config.RelayURL,
 		Mailboxes: d, Killed: d.kill.Killed, Peers: db, Outbox: db, Shared: d.shared, Inbox: d.inbox,
 		Tasks: g.tasks, Activity: g.activity,
+		Approval: func() []string { return approvalMethods(runtime.GOOS, d.approvals.Available(), d.authWarning == "") },
 		Errors: []func() []string{d.authErrors, d.relayErrors, g.outbound.Errors, inboundWarnings(g.inbound),
 			g.limiter.Warnings, g.versions.Errors},
 	})

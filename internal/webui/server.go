@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -26,15 +27,18 @@ const contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 
 
 // server is the HTTP handler of one running UI instance.
 type server struct {
-	clock  core.Clock
-	dial   Dialer
-	pages  *Registry
-	log    *slog.Logger
-	port   int
-	cookie string
-	hosts  [2]string
-	views  *views
-	mux    *http.ServeMux
+	clock core.Clock
+	dial  Dialer
+	pages *Registry
+	log   *slog.Logger
+	hello func() bool
+	// noOffers is Options.NoOffers.
+	noOffers string
+	port     int
+	cookie   string
+	hosts    [2]string
+	views    *views
+	mux      *http.ServeMux
 
 	mu       sync.Mutex
 	last     time.Time
@@ -49,7 +53,7 @@ func newServer(o Options, port int) (*server, error) {
 		return nil, err
 	}
 	s := &server{
-		clock: o.Clock, dial: o.Dial, pages: o.Pages, log: o.Logger, port: port,
+		clock: o.Clock, dial: o.Dial, pages: o.Pages, log: o.Logger, hello: o.Hello, noOffers: o.NoOffers, port: port,
 		cookie: "cravv_ui_" + strconv.Itoa(port),
 		hosts:  [2]string{"127.0.0.1:" + strconv.Itoa(port), "localhost:" + strconv.Itoa(port)},
 		views:  v, last: o.Clock.Now(),
@@ -282,7 +286,7 @@ func (s *server) rotate(w http.ResponseWriter, sess *uiSession, oldID string) {
 	s.setCookie(w, id)
 }
 
-// sweepFlows ends every session's expired pairings.
+// sweepFlows ends every session's expired pairings and approvals.
 func (s *server) sweepFlows() {
 	s.mu.Lock()
 	list := make([]*uiSession, 0, len(s.sessions))
@@ -379,6 +383,14 @@ func (s *server) action(a Action) http.HandlerFunc {
 		if rq.passwordOK {
 			s.rotate(w, sess, id)
 		}
+		if errors.Is(err, errHelloPending) {
+			page, perr := rq.helloPage()
+			if perr == nil {
+				s.render(w, rq, a.Back, "Approve with Windows Hello", "hello.html", page, nil)
+				return
+			}
+			err = perr
+		}
 		if err != nil && rep.Template != "" {
 			// A step of a multi-step flow shows its own error in place.
 			s.render(w, rq, a.Back, rep.Title, rep.Template, rep.Data, err)
@@ -390,6 +402,9 @@ func (s *server) action(a Action) http.HandlerFunc {
 			return
 		}
 		if rep.Template != "" {
+			if rep.Notice != "" {
+				sess.addFlash(flashOK, rep.Notice)
+			}
 			s.render(w, rq, a.Back, rep.Title, rep.Template, rep.Data, nil)
 			return
 		}

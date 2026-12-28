@@ -21,10 +21,12 @@ type ConnState struct {
 	projectDir    string
 	shared        string
 	unlockedUntil time.Time
-	run           bool     // the shared session is a managed run's (run token)
-	runFolder     string   // that managed session's folder
-	fromRun       bool     // the peer process is inside a managed run
-	closers       []func() // run when the connection ends
+	run           bool        // the shared session is a managed run's (run token)
+	runFolder     string      // that managed session's folder
+	fromRun       bool        // the peer process is inside a managed run
+	closers       []func()    // run when the connection ends
+	grants        []grant     // approved calls not made yet
+	allowed       []allowance // follow-ups of approved calls
 }
 
 // connIDs numbers connections; an ID is never reused within a process.
@@ -100,6 +102,13 @@ func (c *ConnState) Unlock(ttl time.Duration) time.Time {
 	defer c.mu.Unlock()
 	c.unlockedUntil = c.clock.Now().Add(ttl)
 	return c.unlockedUntil
+}
+
+// Lock closes the password window.
+func (c *ConnState) Lock() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.unlockedUntil = time.Time{}
 }
 
 // Unlocked reports whether the password window is open right now.

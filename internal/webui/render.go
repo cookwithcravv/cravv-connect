@@ -11,6 +11,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 )
@@ -71,6 +72,7 @@ type view struct {
 	Flash []flash
 	Error string
 	CSRF  string
+	Hello bool // Windows Hello can approve password actions
 	Data  any
 }
 
@@ -81,7 +83,7 @@ func (s *server) render(w http.ResponseWriter, rq *Request, current, title, tmpl
 		s.deny(w, http.StatusInternalServerError, "Unknown page.")
 		return
 	}
-	v := view{Title: title, Flash: rq.sess.takeFlashes(), CSRF: rq.sess.csrfToken(), Data: data}
+	v := view{Title: title, Flash: rq.sess.takeFlashes(), CSRF: rq.sess.csrfToken(), Hello: s.hello(), Data: data}
 	for _, p := range s.pages.Pages() {
 		v.Nav = append(v.Nav, navItem{Path: p.Path, Title: p.Title, Current: p.Path == current})
 	}
@@ -105,13 +107,26 @@ func message(err error) string {
 	case errors.Is(err, core.ErrBadPassword):
 		return "Incorrect password."
 	case errors.Is(err, core.ErrLocked):
-		return fmt.Sprintf("Too many wrong passwords. Password actions are locked for %d minutes.", int(core.LockoutDuration.Minutes()))
+		_, lock := auth.Limits()
+		return fmt.Sprintf("Too many wrong passwords. Password actions are locked for %d minutes.", int(lock.Minutes()))
 	case errors.Is(err, core.ErrAuthRequired):
 		return "This needs your login password."
 	case errors.Is(err, core.ErrKilled):
 		return "The kill switch is on. Resume on the Status page first."
 	case errors.Is(err, ipc.ErrClosed):
 		return "The connection to the daemon ended. Run cravv-connect ui again."
+	case errors.Is(err, errHelloEnded):
+		return "This approval ended. Start again."
+	case ipc.IsKind(err, ipc.KindHelloCancelled):
+		return "The Windows Hello prompt was not approved. Try again, or use your login password."
+	case ipc.IsKind(err, ipc.KindHelloBusy):
+		return "Another Windows Hello prompt is open or was just closed. Wait a few seconds and try again, or use your login password."
+	case ipc.IsKind(err, ipc.KindHelloBlocked):
+		return "Too many Windows Hello prompts were not approved. Use your login password, or try again in 15 minutes."
+	case ipc.IsKind(err, ipc.KindHelloUnavailable):
+		return "Windows Hello is not available. Use your login password."
+	case ipc.IsKind(err, ipc.KindHelloTooLong):
+		return "Windows Hello cannot show all of this. Use your login password."
 	case errors.Is(err, errFlowEnded):
 		return "This pairing ended. Start again on the Devices page."
 	}

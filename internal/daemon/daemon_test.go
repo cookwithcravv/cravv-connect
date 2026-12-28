@@ -16,6 +16,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/sealing"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 	"github.com/cookwithcravv/cravv-connect/internal/transport"
@@ -152,6 +153,7 @@ func d2Options(dir string, relay RelayFactory) Options {
 		Relay:            relay,
 		Desktop:          &d2Desktop{},
 		Username:         "tester",
+		Hello:            hello.Off{},
 		IdentityStore:    func(s store.SettingsStore) IdentityStore { return SettingsIdentityStore{Settings: s} },
 		ReconnectMin:     10 * time.Millisecond,
 		MaintenanceEvery: time.Hour,

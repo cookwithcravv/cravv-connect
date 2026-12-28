@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/approve"
 	"github.com/cookwithcravv/cravv-connect/internal/audit"
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
@@ -63,25 +64,26 @@ type services struct {
 
 // Daemon owns the store, the relay connection and every service.
 type Daemon struct {
-	opts     Options
-	store    store.Store
-	audit    audit.Logger
-	log      *slog.Logger
-	clock    core.Clock
-	relay    RelayFactory // nil when no relay is configured
-	ids      IdentityStore
-	kill     *KillSwitch
-	guard    *auth.Guard
-	allow    *AllowPaths
-	lblobs   *LocalBlobs // files on same-machine links
-	sessions *SessionRegistry
-	shared   *SessionService
-	inbox    *InboxService
-	attend   *AttentionService
-	codes    *ConfirmCodes
-	hooks    *HookService
-	offers   *OfferService
-	host     *SessionHost
+	opts      Options
+	store     store.Store
+	audit     audit.Logger
+	log       *slog.Logger
+	clock     core.Clock
+	relay     RelayFactory // nil when no relay is configured
+	ids       IdentityStore
+	kill      *KillSwitch
+	guard     *auth.Guard
+	allow     *AllowPaths
+	lblobs    *LocalBlobs // files on same-machine links
+	sessions  *SessionRegistry
+	shared    *SessionService
+	inbox     *InboxService
+	attend    *AttentionService
+	codes     *ConfirmCodes
+	approvals *approve.Service
+	hooks     *HookService
+	offers    *OfferService
+	host      *SessionHost
 
 	svc        atomic.Pointer[services]
 	registered atomic.Bool
@@ -573,8 +575,10 @@ func (d *Daemon) ResetIdentity(ctx context.Context, unlocked bool) (untold []str
 	return untold, nil
 }
 
-// Close stops background pairing exchanges and releases the store.
+// Close stops background pairing exchanges, ends an open Windows Hello
+// prompt and releases the store.
 func (d *Daemon) Close() error {
+	d.approvals.Close()
 	d.svc.Load().pairing.Close()
 	return d.store.Close()
 }
@@ -592,6 +596,7 @@ func (d *Daemon) Discovery() *Discovery         { return d.svc.Load().discover }
 func (d *Daemon) Links() *LinkService           { return d.svc.Load().links }
 func (d *Daemon) Review() *ReviewService        { return d.svc.Load().review }
 func (d *Daemon) Codes() *ConfirmCodes          { return d.codes }
+func (d *Daemon) Approvals() *approve.Service   { return d.approvals }
 func (d *Daemon) Hooks() *HookService           { return d.hooks }
 func (d *Daemon) Presence() *PresenceService    { return d.svc.Load().presence }
 func (d *Daemon) Pairing() *PairingService      { return d.svc.Load().pairing }

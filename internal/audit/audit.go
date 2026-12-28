@@ -44,6 +44,10 @@ const (
 	EvLinkClose      = "link_close"
 	EvLinkPermission = "link_permission"
 
+	// EvHello: how a Windows Hello prompt ended. Detail names the method it
+	// was for and the outcome, never the text of the prompt.
+	EvHello = "hello_prompt"
+
 	// EvInboundDropped: a link sent more than its inbound limits allow and
 	// items were dropped (recorded at most once per link per minute).
 	EvInboundDropped = "inbound_dropped"

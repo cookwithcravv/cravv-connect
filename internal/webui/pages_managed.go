@@ -50,10 +50,12 @@ type managedData struct {
 	Peers       []ipc.PeerView
 	Permissions []core.Permission
 	Modes       []core.RunMode
+	NoOffers    string // why offers cannot be made here
 }
 
 func loadManaged(ctx context.Context, rq *Request) (any, error) {
 	d := managedData{
+		NoOffers:    capitalize(rq.srv.noOffers),
 		Open:        rq.Query("open"),
 		Permissions: []core.Permission{core.PermMessages, core.PermTasksAuto},
 		Modes:       []core.RunMode{core.RunReadOnly, core.RunEditInFolder, core.RunShell},

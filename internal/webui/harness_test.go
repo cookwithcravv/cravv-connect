@@ -96,6 +96,7 @@ type ui struct {
 	fd     *fakeDaemon
 	l      *Launcher
 	cancel context.CancelFunc
+	hello  atomic.Bool  // Windows Hello can be used
 	pipes  atomic.Int64 // daemon connections the UI holds open
 }
 
@@ -122,7 +123,7 @@ func newUI(t *testing.T, fd *fakeDaemon) *ui {
 		u.pipes.Add(1)
 		return &countedCaller{Caller: c, pipes: &u.pipes}, nil
 	}
-	u.l = NewLauncher(ctx, Options{Clock: clock, Dial: dial})
+	u.l = NewLauncher(ctx, Options{Clock: clock, Dial: dial, Hello: u.hello.Load})
 	return u
 }
 

@@ -48,6 +48,14 @@ const (
 	KindNoDesktop   = "no_desktop"
 	KindNoDecision  = "no_decision"
 	KindRateLimited = "rate_limited"
+
+	// One-shot approvals with Windows Hello (registered by internal/app).
+	KindHelloUnavailable = "hello_unavailable" // cannot be used here
+	KindHelloCancelled   = "hello_cancelled"   // the person did not approve
+	KindHelloBusy        = "hello_busy"        // another prompt is open, or one was just abandoned
+	KindHelloBlocked     = "hello_blocked"     // too many prompts were not approved
+	KindHelloTooLong     = "hello_too_long"    // the prompt could not show all of it
+	KindApprovalChanged  = "approval_changed"  // no longer what the person approved
 )
 
 type errorKind struct {

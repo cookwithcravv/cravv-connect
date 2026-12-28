@@ -11,6 +11,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 )
@@ -31,6 +32,7 @@ func TestServeRunsDaemonAndAPIUntilCancelled(t *testing.T) {
 		Config:        config.Config{DeviceName: "serve-test"},
 		Verifier:      auth.Fake{Password: "pw"},
 		Username:      "tester",
+		Hello:         hello.Off{},
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore { return daemon.SettingsIdentityStore{Settings: s} },
 	})
 	if err != nil {

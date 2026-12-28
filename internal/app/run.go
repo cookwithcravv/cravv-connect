@@ -109,7 +109,7 @@ func Serve(ctx context.Context, d *daemon.Daemon, ln net.Listener, clock core.Cl
 	ports.Lifecycle = stopper{cancel}
 	srv := api.NewServer(ports, clock, logger)
 	// The web UI starts on ui.start and is stopped before Serve returns.
-	ui := newWebUI(ctx, srv, clock, logger)
+	ui := newWebUI(ctx, d, srv, clock, logger)
 	defer ui.close()
 	api.RegisterUI(srv, UIPorts(d, ui.launcher))
 	api.RegisterManaged(srv, ManagedPorts(d))

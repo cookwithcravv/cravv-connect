@@ -52,7 +52,7 @@ func newGuard() (*Guard, *countingVerifier, *memLogger, *core.FakeClock) {
 
 func TestGuardLocksAfterFiveFailures(t *testing.T) {
 	g, cv, _, clk := newGuard()
-	for i := 1; i <= core.LockoutFailures; i++ {
+	for i := 1; i <= limitFails; i++ {
 		if err := g.Check("wrong"); !errors.Is(err, core.ErrBadPassword) {
 			t.Fatalf("attempt %d: err = %v, want ErrBadPassword", i, err)
 		}
@@ -61,12 +61,12 @@ func TestGuardLocksAfterFiveFailures(t *testing.T) {
 	if err := g.Check("correct horse"); !errors.Is(err, core.ErrLocked) {
 		t.Fatalf("after 5 failures err = %v, want ErrLocked", err)
 	}
-	clk.Advance(core.LockoutDuration - time.Second)
+	clk.Advance(limitLock - time.Second)
 	if err := g.Check("correct horse"); !errors.Is(err, core.ErrLocked) {
 		t.Fatalf("just before unlock err = %v, want ErrLocked", err)
 	}
-	if cv.calls != core.LockoutFailures {
-		t.Fatalf("verifier called %d times, want %d (locked attempts must not reach it)", cv.calls, core.LockoutFailures)
+	if cv.calls != limitFails {
+		t.Fatalf("verifier called %d times, want %d (locked attempts must not reach it)", cv.calls, limitFails)
 	}
 	clk.Advance(time.Second)
 	if err := g.Check("correct horse"); err != nil {
@@ -79,12 +79,12 @@ func TestGuardLocksAfterFiveFailures(t *testing.T) {
 
 func TestGuardLockoutRestartsCountAfterExpiry(t *testing.T) {
 	g, _, _, clk := newGuard()
-	for i := 0; i < core.LockoutFailures; i++ {
+	for i := 0; i < limitFails; i++ {
 		g.Check("wrong")
 	}
-	clk.Advance(core.LockoutDuration)
+	clk.Advance(limitLock)
 	// A fresh window: four more failures do not lock.
-	for i := 0; i < core.LockoutFailures-1; i++ {
+	for i := 0; i < limitFails-1; i++ {
 		if err := g.Check("wrong"); !errors.Is(err, core.ErrBadPassword) {
 			t.Fatalf("err = %v", err)
 		}
@@ -96,13 +96,13 @@ func TestGuardLockoutRestartsCountAfterExpiry(t *testing.T) {
 
 func TestGuardSuccessResetsCounter(t *testing.T) {
 	g, _, _, _ := newGuard()
-	for i := 0; i < core.LockoutFailures-1; i++ {
+	for i := 0; i < limitFails-1; i++ {
 		g.Check("wrong")
 	}
 	if err := g.Check("correct horse"); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < core.LockoutFailures-1; i++ {
+	for i := 0; i < limitFails-1; i++ {
 		if err := g.Check("wrong"); !errors.Is(err, core.ErrBadPassword) {
 			t.Fatalf("failure %d after reset: err = %v", i+1, err)
 		}
@@ -116,12 +116,12 @@ func TestGuardAuditsEveryAttemptWithoutPassword(t *testing.T) {
 	g, _, lg, _ := newGuard()
 	const secret = "s3cr3t-Pa55word"
 	g.Check("correct horse")
-	for i := 0; i < core.LockoutFailures; i++ {
+	for i := 0; i < limitFails; i++ {
 		g.Check(secret)
 	}
 	g.Check(secret) // locked
-	if len(lg.evs) != 1+core.LockoutFailures+1 {
-		t.Fatalf("audited %d attempts, want %d", len(lg.evs), 1+core.LockoutFailures+1)
+	if len(lg.evs) != 1+limitFails+1 {
+		t.Fatalf("audited %d attempts, want %d", len(lg.evs), 1+limitFails+1)
 	}
 	wantOK := []bool{true, false, false, false, false, false, false}
 	for i, e := range lg.evs {
@@ -144,13 +144,13 @@ func TestGuardAuditsEveryAttemptWithoutPassword(t *testing.T) {
 func TestGuardVerifierErrorIsNotAFailure(t *testing.T) {
 	lg := &memLogger{}
 	g := NewGuard(unavailable{}, core.NewFakeClock(t0), lg, "alice")
-	for i := 0; i < core.LockoutFailures+2; i++ {
+	for i := 0; i < limitFails+2; i++ {
 		if err := g.Check("pw"); !errors.Is(err, ErrUnavailable) {
 			t.Fatalf("err = %v, want ErrUnavailable (never ErrLocked)", err)
 		}
 	}
-	if len(lg.evs) != core.LockoutFailures+2 {
-		t.Fatalf("audited %d, want %d", len(lg.evs), core.LockoutFailures+2)
+	if len(lg.evs) != limitFails+2 {
+		t.Fatalf("audited %d, want %d", len(lg.evs), limitFails+2)
 	}
 }
 
@@ -165,7 +165,7 @@ func TestGuardConcurrentChecksCountEveryFailure(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if cv.calls != core.LockoutFailures {
-		t.Fatalf("verifier reached %d times by 20 concurrent wrong attempts, want %d", cv.calls, core.LockoutFailures)
+	if cv.calls != limitFails {
+		t.Fatalf("verifier reached %d times by 20 concurrent wrong attempts, want %d", cv.calls, limitFails)
 	}
 }

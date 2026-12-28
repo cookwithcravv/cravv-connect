@@ -1,4 +1,4 @@
-{{define "content"}}{{$csrf := .CSRF}}{{with .Data}}{{$d := .}}
+{{define "content"}}{{$csrf := .CSRF}}{{$hello := .Hello}}{{with .Data}}{{$d := .}}
 <section>
 <h2>Link requests</h2>
 {{if .Requests}}
@@ -8,7 +8,7 @@
 <form method="post" action="/approvals/link/accept">
 <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="link" value="{{.Link}}">
 <label>Grant <select name="permission">{{$p := .Proposed}}{{range $d.Permissions}}<option value="{{.}}"{{if eq (print .) $p}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-{{template "password"}}
+{{template "password" $hello}}
 <button type="submit">Accept</button>
 </form>
 <form method="post" action="/approvals/link/reject">
@@ -21,10 +21,10 @@
 <section>
 <h2>Tasks waiting for approval</h2>
 {{if .TasksLocked}}
-<p>Enter your password to see tasks waiting for your approval.</p>
+<p>{{if $hello}}Approve with Windows Hello or enter your password{{else}}Enter your password{{end}} to see tasks waiting for your approval.</p>
 <form method="post" action="/approvals/tasks" class="block">
 <input type="hidden" name="csrf" value="{{$csrf}}">
-{{template "password"}}
+{{template "password" $hello}}
 <button type="submit">Show tasks</button>
 </form>
 {{else if .Tasks}}
@@ -32,12 +32,20 @@
 <p>Task <code>{{.TaskID}}</code> from <strong>{{.Peer}}</strong>, received {{time .Received}}. {{.Size}} bytes, SHA-256 <code>{{.SHA256}}</code>.</p>
 <pre class="peer">{{.PreviewText}}</pre>
 {{if .Truncated}}<details><summary>Full text</summary><pre class="peer">{{.FullText}}</pre></details>{{end}}
-<form method="post" action="/approvals/task">
+{{if $hello}}<form method="post" action="/approvals/task">
+<input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="task_id" value="{{.TaskID}}"><input type="hidden" name="decision" value="approve">
+<button type="submit" name="approve_with" value="hello">Approve with Windows Hello</button>
+</form>
+{{end}}{{if $d.TasksHeld}}<form method="post" action="/approvals/task">
+<input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="task_id" value="{{.TaskID}}">
+<button type="submit" name="decision" value="deny" class="secondary">Deny</button>
+</form>
+{{end}}<form method="post" action="/approvals/task">
 <input type="hidden" name="csrf" value="{{$csrf}}"><input type="hidden" name="task_id" value="{{.TaskID}}">
 {{template "password"}}
 <button type="submit" name="decision" value="approve">Approve</button>
-<button type="submit" name="decision" value="deny" class="secondary">Deny</button>
-</form>
+{{if not $d.TasksHeld}}<button type="submit" name="decision" value="deny" class="secondary">Deny</button>
+{{end}}</form>
 </div>{{end}}
 {{else}}<p class="muted">No tasks waiting.</p>{{end}}
 </section>

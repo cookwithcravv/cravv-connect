@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/cookwithcravv/cravv-connect/internal/audit"
@@ -65,5 +66,26 @@ func TestKillSwitchPersistsAndRunsHooks(t *testing.T) {
 	}
 	if len(lg.ofType(audit.EvKill)) != 1 || len(lg.ofType(audit.EvKillResume)) != 1 {
 		t.Fatalf("audit = %+v", lg.events)
+	}
+}
+
+// ResumeIf is for a person who approved the resume at some point: a kill
+// after that stands, also one while the switch was on already.
+func TestResumeIfRefusesAfterAnotherKill(t *testing.T) {
+	ctx := context.Background()
+	k, err := NewKillSwitch(ctx, d2Store(t), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := k.Kill(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := k.ResumeIf(ctx, k.Kills()-1); !errors.Is(err, ErrKilledSince) || !k.Killed() {
+		t.Fatalf("ResumeIf = %v, killed %v", err, k.Killed())
+	}
+	if err := k.ResumeIf(ctx, k.Kills()); err != nil || k.Killed() {
+		t.Fatalf("ResumeIf = %v, killed %v", err, k.Killed())
 	}
 }
