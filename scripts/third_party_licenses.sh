@@ -5,6 +5,7 @@
 # release archives ship the output as THIRD_PARTY_LICENSES.
 # Usage (from the repo root): scripts/third_party_licenses.sh > THIRD_PARTY_LICENSES
 set -eu
+export LC_ALL=C # one sort order on every machine
 
 mods="$(
   for os in darwin linux windows; do
