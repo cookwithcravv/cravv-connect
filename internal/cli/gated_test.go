@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cookwithcravv/cravv-connect/internal/approve"
+	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 )
@@ -218,5 +220,35 @@ func TestOffersAreRefusedOnWindowsBeforeAnyQuestion(t *testing.T) {
 	}
 	if got := fd.methods(); len(got) != 0 {
 		t.Errorf("calls %v", got)
+	}
+}
+
+// Nothing to turn off is no error, as with the password.
+func TestResumeWhenNotKilledOnWindows(t *testing.T) {
+	fd := newFakeDaemon(t)
+	fd.withHello(fmt.Errorf("the kill switch is not on: %w", core.ErrBadTransition), nil)
+	fd.reply(ipc.MethodResume, ipc.GateUnlock|ipc.GateAllowWhenKilled, nil)
+	fd.start()
+	r := fd.run(nil, "resume")
+	if r.code != 0 || r.stdout != "The kill switch is not on. Nothing changed.\n" || r.stderr != "" || len(r.prompt.asked) != 0 {
+		t.Fatalf("%d %q %q %q", r.code, r.stdout, r.stderr, r.prompt.asked)
+	}
+}
+
+// Without the number the person cannot tell whose prompt it is: it goes away.
+func TestPromptIsWithdrawnWhenTheNumberCannotBeShown(t *testing.T) {
+	fd := newFakeDaemon(t)
+	fd.withHello(nil, nil)
+	fd.console.broken = io.ErrClosedPipe
+	fd.reply(ipc.MethodApprovalCancel, ipc.GateAllowWhenKilled, nil)
+	fd.reply(ipc.MethodResume, ipc.GateUnlock|ipc.GateAllowWhenKilled, nil)
+	fd.start()
+	r := fd.run(&fakePrompter{passwords: []string{"pw"}}, "resume")
+	if r.code != 0 || r.stdout != "Kill switch is off. Traffic resumed.\n" || passwordsAsked(r.prompt) != 1 {
+		t.Fatalf("%d %q %q %q", r.code, r.stdout, r.stderr, r.prompt.asked)
+	}
+	want := []string{ipc.MethodApprovalStart, ipc.MethodApprovalCancel, ipc.MethodAuthUnlock, ipc.MethodResume}
+	if got := fd.methods(); !slices.Equal(got, want) || fd.params(ipc.MethodApprovalCancel) != `{"id":"A1"}` {
+		t.Fatalf("calls %v", got)
 	}
 }

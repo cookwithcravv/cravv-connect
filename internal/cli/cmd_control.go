@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/spf13/cobra"
 )
@@ -43,7 +44,12 @@ func newResumeCmd(env *Env) *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			return withConn(ctx, env, func(c Caller) error {
-				if err := gated(ctx, env, c, ipc.MethodResume, nil, nil); err != nil {
+				err := gated(ctx, env, c, ipc.MethodResume, nil, nil)
+				if errors.Is(err, core.ErrBadTransition) { // only Windows Hello looks first
+					fmt.Fprintln(env.Stdout, "The kill switch is not on. Nothing changed.")
+					return nil
+				}
+				if err != nil {
 					return err
 				}
 				fmt.Fprintln(env.Stdout, "Kill switch is off. Traffic resumed.")

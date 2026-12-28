@@ -89,7 +89,12 @@ func askHello(ctx context.Context, env *Env, c Caller, method string, params any
 	var r ipc.ApprovalStartResult
 	err = c.Call(ctx, ipc.MethodApprovalStart, ipc.ApprovalStartParams{Method: method, Params: raw}, &r)
 	if err == nil {
-		fmt.Fprintf(con, "Approve in the Windows Hello prompt. It must show the number %s.\n", terminalSafe(r.Number))
+		if _, werr := fmt.Fprintf(con, "Approve in the Windows Hello prompt. It must show the number %s.\n", terminalSafe(r.Number)); werr != nil {
+			// The person cannot tell this prompt from another one: take it back.
+			// If even that fails, so will the password on this connection.
+			_ = c.Call(ctx, ipc.MethodApprovalCancel, ipc.ApprovalWaitParams{ID: r.ID}, nil)
+			return false, nil
+		}
 		err = c.Call(ctx, ipc.MethodApprovalWait, ipc.ApprovalWaitParams{ID: r.ID}, nil)
 	}
 	if err == nil {

@@ -72,6 +72,14 @@ type fakeDaemon struct {
 type fakeConsole struct {
 	bytes.Buffer
 	closed bool
+	broken error // what writing gives
+}
+
+func (c *fakeConsole) Write(p []byte) (int, error) {
+	if c.broken != nil {
+		return 0, c.broken
+	}
+	return c.Buffer.Write(p)
 }
 
 func (c *fakeConsole) Close() error { c.closed = true; return nil }
