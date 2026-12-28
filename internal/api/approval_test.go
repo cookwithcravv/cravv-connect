@@ -44,7 +44,7 @@ func (f *fApproval) Describe(_ context.Context, method string, c json.RawMessage
 		a.Target = "since"
 	}
 	if method == ipc.MethodAllowPathAdd {
-		a.Params = json.RawMessage(`{"path":"/real"}`)
+		a.Params = json.RawMessage(`{"path":` + strconv.Quote(abs("/real")) + `}`)
 	}
 	return a, nil
 }
@@ -125,7 +125,7 @@ func TestApprovedCallsRunOnce(t *testing.T) {
 	if !slices.Contains(h.w.calls, "resume approved since") {
 		t.Fatalf("resume did not get its target: %v", h.w.calls)
 	}
-	if !slices.Contains(h.w.calls, "allow exactly /real") {
+	if !slices.Contains(h.w.calls, "allow exactly "+abs("/real")) {
 		t.Fatalf("the shown folder was not the one stored: %v", h.w.calls)
 	}
 }
