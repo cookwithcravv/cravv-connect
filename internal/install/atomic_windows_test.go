@@ -92,9 +92,11 @@ func TestWriteFileAtomicNewFile(t *testing.T) {
 	}
 }
 
-// A file moved in from another folder keeps the access it had there, until
-// something makes Windows work out the inherited part again. A replacement must
-// not open it to everyone the new folder lets in.
+// A file moved in from another folder keeps the access it had there. A
+// replacement must not open it to everyone the new folder lets in. Windows
+// reports such a file as closed to inheritance (seen on Server 2025), and then
+// the replacement gets the same list; if a Windows version reports it as
+// inheriting, the replacement is refused.
 func TestWriteFileAtomicRefusesWiderFolderAccess(t *testing.T) {
 	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
@@ -122,13 +124,21 @@ func TestWriteFileAtomicRefusesWiderFolderAccess(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := accessList(t, path)
-	if !strings.HasPrefix(before, "inheriting") || strings.Contains(before, ";WD)") {
+	t.Logf("the moved file is %s", before)
+	if strings.Contains(before, ";WD)") {
 		t.Fatalf("the moved file has %s", before)
 	}
-	if err := writeFileAtomic(path, []byte("new"), 0o600); err == nil || !strings.Contains(err.Error(), "keep who may use") {
-		t.Fatalf("err = %v", err)
+	want := "new"
+	err = writeFileAtomic(path, []byte("new"), 0o600)
+	if strings.HasPrefix(before, "inheriting") {
+		want = "old"
+		if err == nil || !strings.Contains(err.Error(), "keep who may use") {
+			t.Fatalf("err = %v", err)
+		}
+	} else if err != nil {
+		t.Fatal(err)
 	}
-	if b, err := os.ReadFile(path); err != nil || string(b) != "old" {
+	if b, err := os.ReadFile(path); err != nil || string(b) != want {
 		t.Errorf("content %q, %v", b, err)
 	}
 	if after := accessList(t, path); after != before {
@@ -136,6 +146,44 @@ func TestWriteFileAtomicRefusesWiderFolderAccess(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
 		t.Errorf("left behind: %v", entries)
+	}
+}
+
+// The check behind the refusal: a list that also inherits, in a folder that
+// lets everyone read.
+func TestCopyAccessRefusesWiderFolderAccess(t *testing.T) {
+	list := func(sddl string) *windows.ACL {
+		sd, err := windows.SecurityDescriptorFromString(sddl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dacl, _, err := sd.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dacl
+	}
+	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := tu.User.Sid.String()
+	dir := t.TempDir()
+	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil,
+		list("D:P(A;OICI;FA;;;"+user+")(A;OICI;FR;;;WD)"), nil); err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(dir, "tmp")
+	if err := os.WriteFile(tmp, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := list("D:(A;;FA;;;" + user + ")")
+	if err := copyAccess(tmp, target, true); err == nil {
+		t.Fatalf("accepted %s", accessList(t, tmp))
+	}
+	if err := copyAccess(tmp, target, false); err != nil {
+		t.Fatalf("without inheritance: %v", err)
 	}
 }
 
