@@ -56,6 +56,20 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
       - name: Check the runner builds for its own platform
         run: test "$(go env GOOS)/$(go env GOARCH)" = "${{ matrix.goos }}/${{ matrix.goarch }}"
+      # Windows PowerShell looks through all modules for the first command that
+      # is not loaded, and saves the result 10 seconds later. The ARM image has
+      # no such list, and the processes our tests start end before that: each of
+      # them would need 20 seconds more.
+      - name: Let Windows PowerShell list its modules once
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $list = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Microsoft\Windows\PowerShell\ModuleAnalysisCache'
+          "saved before: $(Test-Path $list)"
+          $null = Get-Command Invoke-RestMethod
+          for ($i = 0; $i -lt 90 -and -not (Test-Path $list); $i++) { Start-Sleep 1 }
+          "saved after $i s: $(Test-Path $list)"
+          "a new process now needs $([int](Measure-Command { powershell.exe -NoProfile -Command 'Write-Host x' }).TotalMilliseconds) ms"
       - name: Test
         env:
           # Windows ships without cgo, so its tests run without it.

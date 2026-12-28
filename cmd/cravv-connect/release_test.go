@@ -46,6 +46,7 @@ func TestReleaseWorkflowShape(t *testing.T) {
 		// cgo for PAM, except on Windows, where the tests run without it too.
 		"CGO_ENABLED: ${{ matrix.goos == 'windows' && '0' || '1' }}",
 		"run: go test ./... -count=1 -timeout 20m\n",
+		"      - name: Let Windows PowerShell list its modules once\n        if: runner.os == 'Windows'\n",
 		`if [ "$GOOS" = windows ]; then exe=.exe cgo=0; else exe="" cgo=1; fi`,
 		`CGO_ENABLED=$cgo go build`,
 		`-o "dist/$name/cravv-connect$exe" ./cmd/cravv-connect`,
@@ -204,6 +205,8 @@ func TestCICoversWindows(t *testing.T) {
 		"runner: [ubuntu-24.04, macos-15, windows-2025, windows-11-arm]",
 		"if: runner.os == 'Windows'\n        run: CGO_ENABLED=0 go test ./... -count=1 -timeout 20m",
 		"shell: bash",
+		// Without it the tests of install.ps1 need 25 minutes on ARM.
+		"      - name: Let Windows PowerShell list its modules once\n        if: runner.os == 'Windows'\n",
 		"run: go vet ./...",
 		"run: go test ./... -race -count=1",
 		// Vet the build that ships too: without cgo.

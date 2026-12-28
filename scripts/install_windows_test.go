@@ -873,15 +873,20 @@ func TestInstallPs1Processor(t *testing.T) {
 	r := newFakeRelease(t, "v1.2.3", "v1.2.3")
 	eachPowerShell(t, func(t *testing.T, shell string) {
 		p := newPC(t, shell, r)
-		// Not with an empty PROCESSOR_ARCHITEW6432: Windows gives a new 64-bit
-		// process that value as its PROCESSOR_ARCHITECTURE.
-		res := p.install("PROCESSOR_ARCHITECTURE=x86")
+		// Set inside PowerShell: Windows gives a new process its own values,
+		// on ARM always and elsewhere sometimes.
+		on := func(processor, real string) psResult {
+			return p.powershell([]string{"-Command", "$env:PROCESSOR_ARCHITECTURE = '" + processor + "'; $env:PROCESSOR_ARCHITEW6432 = '" + real + "'\n" + piped})
+		}
+		res := on("x86", "")
 		if res.code == 0 {
 			t.Error("installed on x86")
 		}
 		wantText(t, res.stderr, "install.ps1: unsupported processor x86 (releases exist for amd64 and arm64)")
 		p.wantNothing()
-		p.mustInstall("PROCESSOR_ARCHITECTURE=x86", "PROCESSOR_ARCHITEW6432="+strings.ToUpper(runtime.GOARCH))
+		if res = on("x86", strings.ToUpper(runtime.GOARCH)); res.code != 0 {
+			t.Fatalf("code %d\nstdout %s\nstderr %s", res.code, res.stdout, res.stderr)
+		}
 		p.wantPrograms("v1.2.3")
 	})
 }
