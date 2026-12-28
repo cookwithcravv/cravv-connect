@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -251,7 +253,7 @@ func (m *freshMachine) Install(_ context.Context, bin string) error {
 		return err
 	}
 	n := &Node{t: m.t, Name: m.name, Dir: m.paths.Home, Proj: filepath.Join(m.home, "work", "proj"), Paths: m.paths,
-		Daemon: d, Clock: core.SystemClock{}, Desktop: desk, opts: opts}
+		Daemon: d, Clock: core.SystemClock{}, Desktop: desk, AgentOS: testOS, opts: opts}
 	n.start()
 	m.node = n
 	return nil
@@ -385,7 +387,14 @@ func TestAcceptance_6_Setup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{installedBinary + " hook", `"mcp__cravv-connect__check_inbox"`, `"Bash(cravv-connect listen:*)"`} {
+		wanted := []string{`"mcp__cravv-connect__check_inbox"`, `"Bash(cravv-connect listen:*)"`}
+		if runtime.GOOS == "windows" {
+			wanted = append(wanted, `"PowerShell(cravv-connect listen *)"`)
+			wantExecHooks(t, settings, installedBinary)
+		} else {
+			wanted = append(wanted, installedBinary+" hook")
+		}
+		for _, want := range wanted {
 			if !strings.Contains(string(settings), want) {
 				t.Errorf("%s's Claude settings lack %s:\n%s", m.name, want, settings)
 			}
@@ -434,5 +443,31 @@ func TestAcceptance_6_Setup(t *testing.T) {
 	}
 	if out := mac.out.String(); !strings.Contains(out, "claude: already set up.") || len(mac.claude.runs) != 1 {
 		t.Fatalf("setup again: runs %q\n%s", mac.claude.runs, out)
+	}
+}
+
+// wantExecHooks checks the hooks as Windows gets them: the program and its
+// argument apart, so Claude Code needs no shell to run them.
+func wantExecHooks(t *testing.T, settings []byte, bin string) {
+	t.Helper()
+	var s struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Type, Command string
+				Args          []string
+			}
+		}
+	}
+	if err := json.Unmarshal(settings, &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"UserPromptSubmit", "Stop"} {
+		groups := s.Hooks[event]
+		if len(groups) != 1 || len(groups[0].Hooks) != 1 {
+			t.Fatalf("%s hooks %+v", event, groups)
+		}
+		if h := groups[0].Hooks[0]; h.Type != "command" || h.Command != bin || !slices.Equal(h.Args, []string{"hook"}) {
+			t.Fatalf("%s hook %+v", event, h)
+		}
 	}
 }

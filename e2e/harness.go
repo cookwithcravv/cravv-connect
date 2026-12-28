@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -200,6 +201,8 @@ type Node struct {
 	Daemon  *daemon.Daemon
 	Clock   core.Clock
 	Desktop *Desktop
+	Person  *helloPerson // answers Windows Hello prompts; nil when NodeOptions.Hello does
+	AgentOS string       // the system of newClaudeAgent's agents; testOS unless a test changes it
 
 	opts   daemon.Options
 	cancel context.CancelFunc
@@ -214,8 +217,44 @@ type NodeOptions struct {
 	Clock core.Clock
 	// Headless nodes cannot show desktop notifications.
 	Headless bool
-	// Hello answers Windows Hello prompts (nil: never available).
+	// Hello answers Windows Hello prompts. Nil is Node.Person on Windows, and
+	// never available elsewhere.
 	Hello hello.Asker
+}
+
+// testOS is the system the tests expect. Where a human approves something in
+// the chat it decides between a code and Windows Hello.
+const testOS = runtime.GOOS
+
+// helloPerson answers Windows Hello prompts with answer (nil approves).
+type helloPerson struct {
+	mu     sync.Mutex
+	texts  []string
+	answer error
+}
+
+// Available and Ask implement hello.Asker.
+func (*helloPerson) Available() bool { return true }
+
+func (p *helloPerson) Ask(_ context.Context, text string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.texts = append(p.texts, text)
+	return p.answer
+}
+
+// Answers sets what the person does with the next prompts.
+func (p *helloPerson) Answers(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.answer = err
+}
+
+// Texts returns the prompts shown so far.
+func (p *helloPerson) Texts() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.texts...)
 }
 
 // Desktop records the node's desktop notifications, where the human reads
@@ -295,7 +334,14 @@ func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 		t.Fatal(err)
 	}
 	desk := &Desktop{Headless: o.Headless}
-	if o.Hello == nil {
+	var person *helloPerson
+	switch {
+	case o.Hello != nil:
+	case testOS == "windows":
+		// Until a test says otherwise, nobody approves anything.
+		person = &helloPerson{answer: hello.ErrCancelled}
+		o.Hello = person
+	default:
 		o.Hello = hello.Off{}
 	}
 	opts := daemon.Options{
@@ -326,7 +372,7 @@ func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 			t.Fatal(err)
 		}
 	}
-	n := &Node{t: t, Name: name, Dir: dir, Proj: proj, Paths: paths, Daemon: d, Clock: clock, Desktop: desk, opts: opts}
+	n := &Node{t: t, Name: name, Dir: dir, Proj: proj, Paths: paths, Daemon: d, Clock: clock, Desktop: desk, Person: person, AgentOS: testOS, opts: opts}
 	n.start()
 	return n
 }

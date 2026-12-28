@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -58,26 +59,7 @@ func TestAcceptance_7_UI(t *testing.T) {
 		return strings.Contains(lead.call("machines", nil), `"paused_by_peer": false`)
 	})
 
-	// Managed-session rules: set on the page (with the password), seen
-	// from the chat as the device's offers.
-	folder := offerFolder(t)
-	rule := url.Values{"machine": {"alice"}, "label": {"acc7-rule"}, "folder": {folder}, "permission": {"messages"}, "run_mode": {"read-only"}}
-	wantPage(t, page.Submit("/managed", "/managed/offers/set", rule), "This needs your login password.")
-	rule.Set("password", Password)
-	wantPage(t, page.Submit("/managed", "/managed/offers/set", rule), "Offer acc7-rule to alice: "+folder+" (read-only, messages).")
-	wantPage(t, page.Get("/managed"), "<td>alice</td><td>acc7-rule</td>")
-	var listed ipc.SessionsListResult
-	lead.decode("sessions", map[string]any{"machine": "bob"}, &listed)
-	if len(listed.Sessions) != 1 || listed.Sessions[0].Name != "trainer" || len(listed.Offers) != 1 || listed.Offers[0].Label != "acc7-rule" {
-		t.Fatalf("the chat sees %+v", listed)
-	}
-	remove := url.Values{"machine": {"alice"}, "label": {"acc7-rule"}, "password": {Password}}
-	wantPage(t, page.Submit("/managed", "/managed/offers/remove", remove), "Removed offer acc7-rule to alice")
-	var after ipc.SessionsListResult
-	lead.decode("sessions", map[string]any{"machine": "bob"}, &after)
-	if len(after.Offers) != 0 {
-		t.Fatalf("the chat still sees offers %+v", after.Offers)
-	}
+	managedRulesOnThePage(t, page, lead)
 
 	// Sessions and links: the chat connects, the page accepts (tasks-auto
 	// needs the password) and both see and change the link.
@@ -104,6 +86,47 @@ func TestAcceptance_7_UI(t *testing.T) {
 	lead.call("disconnect", map[string]any{"link": out.Link})
 	gpu.WaitLink(wait, "the page's machine sees the disconnect", func(l ipc.LinkView) bool { return l.Link == in.Link && l.State == "closed" })
 	wantPage(t, page.Get("/sessions"), "<td>closed: closed_by_peer</td>")
+}
+
+// managedRulesOnThePage changes gpu's managed-session rules on its page and
+// looks at them from mac's chat. A Windows PC cannot run managed sessions yet:
+// there the page says so, and a rule sent anyway is refused.
+func managedRulesOnThePage(t *testing.T, page *UIBrowser, lead *mcpAgent) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		const why = "anaged sessions are not available on Windows yet"
+		wantPage(t, page.Get("/managed"), "M"+why)
+		rule := url.Values{"machine": {"alice"}, "label": {"acc7-rule"}, "folder": {offerFolder(t)}, "permission": {"messages"},
+			"run_mode": {"read-only"}, "password": {Password}}
+		wantPage(t, page.Submit("/devices", "/managed/offers/set", rule), why)
+		var listed ipc.SessionsListResult
+		lead.decode("sessions", map[string]any{"machine": "bob"}, &listed)
+		if len(listed.Sessions) != 1 || listed.Sessions[0].Name != "trainer" || len(listed.Offers) != 0 {
+			t.Fatalf("the chat sees %+v", listed)
+		}
+		return
+	}
+
+	// Managed-session rules: set on the page (with the password), seen
+	// from the chat as the device's offers.
+	folder := offerFolder(t)
+	rule := url.Values{"machine": {"alice"}, "label": {"acc7-rule"}, "folder": {folder}, "permission": {"messages"}, "run_mode": {"read-only"}}
+	wantPage(t, page.Submit("/managed", "/managed/offers/set", rule), "This needs your login password.")
+	rule.Set("password", Password)
+	wantPage(t, page.Submit("/managed", "/managed/offers/set", rule), "Offer acc7-rule to alice: "+folder+" (read-only, messages).")
+	wantPage(t, page.Get("/managed"), "<td>alice</td><td>acc7-rule</td>")
+	var listed ipc.SessionsListResult
+	lead.decode("sessions", map[string]any{"machine": "bob"}, &listed)
+	if len(listed.Sessions) != 1 || listed.Sessions[0].Name != "trainer" || len(listed.Offers) != 1 || listed.Offers[0].Label != "acc7-rule" {
+		t.Fatalf("the chat sees %+v", listed)
+	}
+	remove := url.Values{"machine": {"alice"}, "label": {"acc7-rule"}, "password": {Password}}
+	wantPage(t, page.Submit("/managed", "/managed/offers/remove", remove), "Removed offer acc7-rule to alice")
+	var after ipc.SessionsListResult
+	lead.decode("sessions", map[string]any{"machine": "bob"}, &after)
+	if len(after.Offers) != 0 {
+		t.Fatalf("the chat still sees offers %+v", after.Offers)
+	}
 }
 
 // TestAcceptance_8_SecurityHolds pins criterion 8, "Security": "Pairing,
@@ -195,7 +218,16 @@ func TestAcceptance_8_SecurityHolds(t *testing.T) {
 			instr   = "ACC8-TASK-6e4d"
 			result  = "ACC8-RESULT-2f0b"
 		)
-		Call(t, gpu.Unlocked(), ipc.MethodOffersSet, ipc.OfferSetParams{Machine: "acc8-mac-q1", Label: label, Folder: offerFolder(t), Permission: "messages"}, nil)
+		offers := 1
+		err := TryCall(gpu.Unlocked(), ipc.MethodOffersSet, ipc.OfferSetParams{Machine: "acc8-mac-q1", Label: label, Folder: offerFolder(t), Permission: "messages"}, nil)
+		if runtime.GOOS == "windows" {
+			offers = 0
+			if err == nil || !strings.Contains(err.Error(), "managed sessions are not available on Windows yet") {
+				t.Fatalf("offers.set on Windows: %v", err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
 		c, _ := gpu.Session("claude")
 		var shared ipc.ShareResult
 		Call(t, c, ipc.MethodSessionShare, ipc.SessionShareParams{Name: "acc8-trainer-z9", Purpose: purpose, Visibility: "all-peers"}, &shared)
@@ -203,7 +235,7 @@ func TestAcceptance_8_SecurityHolds(t *testing.T) {
 		lead := mac.Share("claude", "acc8-lead-y8", "private")
 		var listed ipc.SessionsListResult
 		Call(t, lead.C, ipc.MethodSessionsList, ipc.MachineParams{Machine: "acc8-gpu-q2"}, &listed)
-		if len(listed.Sessions) != 1 || len(listed.Offers) != 1 {
+		if len(listed.Sessions) != 1 || len(listed.Offers) != offers {
 			t.Fatalf("discovery %+v", listed)
 		}
 		out := Connect(t, lead, "acc8-gpu-q2/acc8-trainer-z9", "tasks-auto", note)

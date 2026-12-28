@@ -1,11 +1,9 @@
 package e2e
 
 import (
-	"context"
 	"encoding/json"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -97,30 +95,14 @@ func TestReviewCodeOnAHeadlessMachine(t *testing.T) {
 	}
 }
 
-// helloPerson answers Windows Hello prompts.
-type helloPerson struct {
-	mu     sync.Mutex
-	texts  []string
-	answer func() error
-}
-
-func (*helloPerson) Available() bool { return true }
-func (p *helloPerson) Ask(_ context.Context, text string) error {
-	p.mu.Lock()
-	p.texts = append(p.texts, text)
-	answer := p.answer
-	p.mu.Unlock()
-	return answer()
-}
-
 // The whole way on Windows: a request arrives over the relay, a cancelled
 // prompt leaves it pending, an approved one accepts it at tasks-ask at most,
 // and the other side learns that.
 func TestReviewWithWindowsHello(t *testing.T) {
 	t.Parallel()
-	person := &helloPerson{answer: func() error { return hello.ErrCancelled }}
+	person := &helloPerson{answer: hello.ErrCancelled}
 	r := NewRelay(t)
-	a := NewNode(t, r, "alice", NodeOptions{AdminToken: AdminToken})
+	a := NewNode(t, r, "alice", NodeOptions{AdminToken: AdminToken, Hello: hello.Off{}})
 	clock := core.NewFakeClock(time.Now())
 	b := NewNode(t, r, "bob", NodeOptions{Hello: person, Clock: clock})
 	Pair(t, a, b)
@@ -135,9 +117,7 @@ func TestReviewWithWindowsHello(t *testing.T) {
 	wantKind(t, TryCall(trainer.C, ipc.MethodReviewHello, item, nil), ipc.KindHelloCancelled)
 	b.WaitLink(wait, "still pending", func(l ipc.LinkView) bool { return l.Link == in.Link && l.State == "pending" })
 
-	person.mu.Lock()
-	person.answer = func() error { return nil }
-	person.mu.Unlock()
+	person.Answers(nil)
 	// Not at once: the person just said no.
 	wantKind(t, TryCall(trainer.C, ipc.MethodReviewHello, item, nil), ipc.KindHelloBusy)
 	clock.Advance(time.Minute)
@@ -149,12 +129,11 @@ func TestReviewWithWindowsHello(t *testing.T) {
 	a.WaitLink(wait, "accepted at tasks-ask", func(l ipc.LinkView) bool {
 		return l.Link == out.Link && l.State == "active" && l.PermissionOut == "tasks-ask"
 	})
-	person.mu.Lock()
-	defer person.mu.Unlock()
-	if len(person.texts) != 2 || !strings.Contains(person.texts[1], "Accept alice/lead (machine ") || !strings.Contains(person.texts[1], " at tasks-ask for your session ") ||
-		!strings.HasSuffix(person.texts[1], ": lead work \u23ce REVIEW-NOTE train it") {
-		t.Fatalf("prompts %q", person.texts)
+	texts := person.Texts()
+	if len(texts) != 2 || !strings.Contains(texts[1], "Accept alice/lead (machine ") || !strings.Contains(texts[1], " at tasks-ask for your session ") ||
+		!strings.HasSuffix(texts[1], ": lead work \u23ce REVIEW-NOTE train it") {
+		t.Fatalf("prompts %q", texts)
 	}
-	// Alice's machine has no Windows Hello.
+	// A machine with no Windows Hello says so.
 	wantKind(t, TryCall(lead.C, ipc.MethodReviewHello, item, nil), ipc.KindHelloUnavailable)
 }

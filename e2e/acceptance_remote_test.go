@@ -17,7 +17,8 @@ import (
 //
 // The accepting chat's client shows forms (elicitation) for the link;
 // for the task its human dismisses the form, as the VS Code extension
-// does, and decides with the confirmation code from the desktop.
+// does, and decides with the confirmation code from the desktop, or on Windows in a
+// Windows Hello prompt.
 func TestAcceptance_5_OneApproval(t *testing.T) {
 	t.Parallel()
 	_, mac, gpu := NewPair(t)
@@ -58,15 +59,7 @@ func TestAcceptance_5_OneApproval(t *testing.T) {
 	}
 	Eventually(t, wait, "the sender sees awaiting_approval", func() bool { return state() == "awaiting_approval" })
 	human.Answer(Dismiss("decline"))
-	text := trainer.call("review_pending", nil)
-	code := gpu.Desktop.Code()
-	item := "task-" + task.TaskID
-	if len(code) != 4 || !strings.Contains(text, item) || strings.Contains(text, code) {
-		t.Fatalf("review_pending %q with code %q", text, code)
-	}
-	if text := trainer.call("review_pending", map[string]any{"item": item, "decision": "accept", "code": code}); !strings.Contains(text, "approved by the human") {
-		t.Fatalf("the typed code %q", text)
-	}
+	approveWithoutForm(t, trainer, gpu, "task-"+task.TaskID, "ACC5-TASK train for one epoch")
 	// Approved, but its session has not read it yet: queued, not seen.
 	Eventually(t, wait, "the sender sees queued", func() bool { return state() == "queued" })
 	if text := trainer.call("check_inbox", nil); !strings.Contains(text, "ACC5-TASK") {
