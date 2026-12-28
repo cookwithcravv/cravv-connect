@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/cookwithcravv/cravv-connect/internal/app"
@@ -23,8 +24,16 @@ var friendlyErrors = []struct {
 	},
 }
 
+// otherRightsText is ipc.ErrOtherRights for people. install.ps1 looks for "the
+// daemon is running with other rights" in it (scripts/install_ps1_test.go).
+const otherRightsText = "the daemon is running with other rights than this window, so it refuses this command. " +
+	"Run it in a normal PowerShell window, not as administrator (or in the kind of window that started the daemon)."
+
 // userMessage returns the text shown for err on stderr.
 func userMessage(err error) string {
+	if errors.Is(err, ipc.ErrOtherRights) {
+		return otherRightsText
+	}
 	for _, f := range friendlyErrors {
 		if ipc.IsKind(err, f.kind) && (f.match == nil || f.match(err)) {
 			return f.msg

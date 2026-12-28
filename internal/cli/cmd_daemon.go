@@ -83,12 +83,8 @@ func newDaemonRunCmd(env *Env) *cobra.Command {
 
 // daemonUp reports whether the daemon answers on its socket.
 func daemonUp(ctx context.Context, env *Env) bool {
-	c, err := connect(ctx, env)
-	if err != nil {
-		return false
-	}
-	defer c.Close()
-	return c.Call(ctx, ipc.MethodStatus, nil, nil) == nil
+	ok, _ := daemonAnswers(ctx, env, nil)
+	return ok
 }
 
 func newDaemonStartCmd(env *Env) *cobra.Command {
@@ -99,7 +95,11 @@ func newDaemonStartCmd(env *Env) *cobra.Command {
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			if daemonUp(ctx, env) {
+			up, err := daemonAnswers(ctx, env, nil)
+			if err != nil {
+				return err
+			}
+			if up {
 				restarted, err := restartOutdated(ctx, env)
 				if err != nil || restarted {
 					return err
@@ -128,6 +128,9 @@ func startDaemon(ctx context.Context, env *Env) error {
 	if err := canStart(env, paths); err != nil {
 		return err
 	}
+	if _, err := daemonAnswers(ctx, env, nil); err != nil {
+		return err // one runs already
+	}
 	var exited <-chan struct{} // nil (never ready) for the login service
 	if env.Service != nil && env.Service.Installed() {
 		if err := env.Service.Start(ctx); err != nil {
@@ -146,13 +149,13 @@ func startDaemon(ctx context.Context, env *Env) error {
 	}
 	deadline := time.Now().Add(startWait)
 	for time.Now().Before(deadline) {
-		if daemonUp(ctx, env) {
-			return nil
+		if up, err := daemonAnswers(ctx, env, nil); up || err != nil {
+			return err
 		}
 		select {
 		case <-exited:
-			if daemonUp(ctx, env) { // another daemon won the socket
-				return nil
+			if up, err := daemonAnswers(ctx, env, nil); up || err != nil { // another daemon won the socket
+				return err
 			}
 			return fmt.Errorf("the daemon exited while starting; see %s%s", paths.Log, stderrTail(paths.StderrLog()))
 		case <-ctx.Done():
@@ -182,15 +185,23 @@ func stderrTail(path string) string {
 	return "\nLast lines of " + path + ":\n" + strings.Join(lines, "\n")
 }
 
-// daemonStatus returns the running daemon's status; ok is false when no
-// daemon answers.
-func daemonStatus(ctx context.Context, env *Env) (st ipc.StatusResult, ok bool) {
+// daemonAnswers asks the daemon for its status, stored in st unless that is
+// nil, and reports whether it answered. The only error is ipc.ErrOtherRights:
+// a daemon runs, but it refuses this process, so it must not count as stopped.
+func daemonAnswers(ctx context.Context, env *Env, st *ipc.StatusResult) (bool, error) {
 	c, err := connect(ctx, env)
 	if err != nil {
-		return st, false
+		return false, nil
 	}
 	defer c.Close()
-	return st, c.Call(ctx, ipc.MethodStatus, nil, &st) == nil
+	var result any
+	if st != nil {
+		result = st
+	}
+	if err = c.Call(ctx, ipc.MethodStatus, nil, result); errors.Is(err, ipc.ErrOtherRights) {
+		return false, err
+	}
+	return err == nil, nil
 }
 
 // orUnknown names a version for people: a daemon from before v2 reports none.
@@ -206,10 +217,11 @@ func orUnknown(v string) string {
 // daemon speak the same version. A daemon that reports no version (v1)
 // counts as another version. It reports whether it restarted one.
 func restartOutdated(ctx context.Context, env *Env) (bool, error) {
-	st, ok := daemonStatus(ctx, env)
+	var st ipc.StatusResult
+	ok, err := daemonAnswers(ctx, env, &st)
 	now := BuildVersion()
-	if !ok || st.Version == now {
-		return false, nil
+	if err != nil || !ok || st.Version == now {
+		return false, err
 	}
 	paths, err := env.Paths()
 	if err != nil {
@@ -226,7 +238,8 @@ func restartOutdated(ctx context.Context, env *Env) (bool, error) {
 		return false, fmt.Errorf("restart the daemon (it ran %s, this is %s): %w", orUnknown(st.Version), now, err)
 	}
 	fmt.Fprintf(env.Stdout, "Restarted the daemon (was %s, now %s).\n", orUnknown(st.Version), now)
-	if again, ok := daemonStatus(ctx, env); ok && again.Version != now {
+	var again ipc.StatusResult
+	if ok, _ := daemonAnswers(ctx, env, &again); ok && again.Version != now {
 		fmt.Fprintf(env.Stderr, "Warning: the daemon still reports version %s: its %s runs another binary. "+
 			"Run `cravv-connect daemon install` to point it at this one.\n", terminalSafe(orUnknown(again.Version)),
 			onWindows("sign-in entry", "login service"))

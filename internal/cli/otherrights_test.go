@@ -1,0 +1,83 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+)
+
+// refusingCaller is a connection to a daemon that runs with other rights: it
+// opens, and every call ends without an answer.
+type refusingCaller struct{}
+
+func (refusingCaller) Call(context.Context, string, any, any) error { return ipc.ErrOtherRights }
+func (refusingCaller) Close() error                                 { return nil }
+
+// install.ps1 looks for the start of this text: see scripts/install_ps1_test.go.
+const otherRightsStderr = "error: the daemon is running with other rights than this window, so it refuses this command. " +
+	"Run it in a normal PowerShell window, not as administrator (or in the kind of window that started the daemon).\n"
+
+func TestDaemonWithOtherRights(t *testing.T) {
+	windowsOnly := map[string]func(*Env) error{
+		"install":   func(env *Env) error { return installDaemon(context.Background(), env, "windows") },
+		"uninstall": func(env *Env) error { return uninstallDaemon(context.Background(), env, "windows") },
+	}
+	for _, args := range [][]string{
+		{"daemon", "start"}, {"daemon", "stop"}, {"daemon", "status"}, {"daemon", "install"}, {"daemon", "uninstall"},
+		{"setup", "--yes", "--no-agents"},
+		{"setup", "--yes", "--no-agents", "--reset", "--relay", "https://relay.example.com"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			e, env, out := newSignIn(t)
+			e.installed = true
+			var errb strings.Builder
+			env.Stderr = &errb
+			env.Dial = func(context.Context) (Caller, error) { return refusingCaller{}, nil }
+			env.Setup = &fakeSystem{healthy: map[string]bool{"https://relay.example.com": true}}
+			env.Spawn = func(string, []string, string) (<-chan struct{}, error) {
+				t.Error("a second daemon was started")
+				return nil, os.ErrInvalid
+			}
+			cfgPath := filepath.Join(e.fd.home, "config.toml")
+			before, _ := os.ReadFile(cfgPath)
+			if run := windowsOnly[args[len(args)-1]]; run != nil {
+				err := run(env)
+				if err == nil {
+					t.Fatal("no error")
+				}
+				errb.WriteString("error: " + userMessage(err) + "\n")
+			} else if code := Main(args, env); code != 1 {
+				t.Fatalf("exit %d", code)
+			}
+			if errb.String() != otherRightsStderr || out() != "" {
+				t.Fatalf("stderr %q, stdout %q", errb.String(), out())
+			}
+			e.check(t, "")
+			if after, _ := os.ReadFile(cfgPath); string(after) != string(before) {
+				t.Fatal("the config changed")
+			}
+		})
+	}
+}
+
+// A daemon that starts to refuse while another command waits for it (someone
+// started one in another kind of window) ends the wait at once.
+func TestStartDaemonMeetsOneWithOtherRights(t *testing.T) {
+	e, env, _ := newSignIn(t)
+	dials := 0
+	env.Dial = func(context.Context) (Caller, error) {
+		if dials++; dials == 1 {
+			return nil, ipc.ErrDaemonNotRunning
+		}
+		return refusingCaller{}, nil
+	}
+	env.Spawn = func(string, []string, string) (<-chan struct{}, error) { return make(chan struct{}), nil }
+	if err := startDaemon(context.Background(), env); err == nil || userMessage(err) != otherRightsText {
+		t.Fatal(err)
+	}
+	e.check(t, "")
+}
