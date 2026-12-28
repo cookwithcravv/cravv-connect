@@ -156,6 +156,10 @@ func (fd *fakeDaemon) params(method string) string {
 	return ""
 }
 
+// inThisProcess hides ipc.Client.ServerPID: the fake daemon runs inside the
+// test itself, whose end `daemon stop` would wait for on Windows.
+type inThisProcess struct{ Caller }
+
 type run struct {
 	code   int
 	stdout string
@@ -177,7 +181,13 @@ func (fd *fakeDaemon) env(p *fakePrompter, stdin string) (*Env, *bytes.Buffer, *
 			return nil, nil, errors.New("not used")
 		},
 	}
-	env.Dial = func(ctx context.Context) (Caller, error) { return ipc.DialContext(ctx, fd.sock) }
+	env.Dial = func(ctx context.Context) (Caller, error) {
+		c, err := ipc.DialContext(ctx, fd.sock)
+		if err != nil {
+			return nil, err
+		}
+		return inThisProcess{c}, nil
+	}
 	if fd.console != nil {
 		env.Console = func() (io.WriteCloser, error) { return fd.console, nil }
 	}
