@@ -2,8 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"os/exec"
-	"runtime"
 
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/webui"
@@ -13,17 +11,7 @@ import (
 func init() { Register(newUICmd) }
 
 // openBrowser opens url in the default browser. Tests replace it.
-var openBrowser = func(url string) error {
-	name := "xdg-open"
-	if runtime.GOOS == "darwin" {
-		name = "open"
-	}
-	cmd := exec.Command(name, url)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	return cmd.Process.Release()
-}
+var openBrowser = launchBrowser
 
 func newUICmd(env *Env) *cobra.Command {
 	var noBrowser bool

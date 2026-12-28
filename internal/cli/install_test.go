@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -151,6 +152,26 @@ func TestDaemonInstallRefusesTemporaryBinary(t *testing.T) {
 		if code := Main([]string{"daemon", "install"}, env); code != 1 || setup.installed != "" ||
 			!strings.Contains(errb.String(), "make build then bin/cravv-connect daemon install") {
 			t.Fatalf("%s: code %d installed %q stderr %q", bin, code, setup.installed, errb.String())
+		}
+	}
+}
+
+func TestIsTemporaryBinary(t *testing.T) {
+	for _, c := range []struct {
+		goos, bin string
+		want      bool
+	}{
+		{"windows", `C:\Users\me\AppData\Local\go-build\ab\cravv-connect.exe`, true},
+		{"windows", `D:\tmp\GO-BUILD1234\b001\exe\cravv-connect.exe`, true},
+		{"windows", `D:/tmp/go-build1234/b001/exe/cravv-connect.exe`, true},
+		{"windows", `C:\Users\me\AppData\Local\Programs\cravv-connect\cravv-connect.exe`, false},
+		{"darwin", "/Users/me/Library/Caches/go-build/ab/cravv-connect", true},
+		{"darwin", "/usr/local/bin/cravv-connect", false},
+		{"linux", `/home/me/a\go-build/cravv-connect`, false}, // one folder with an odd name
+		{runtime.GOOS, filepath.Join(os.TempDir(), "x", "cravv-connect"), true},
+	} {
+		if got := isTemporaryBinary(c.goos, c.bin); got != c.want {
+			t.Errorf("isTemporaryBinary(%s, %s) = %v, want %v", c.goos, c.bin, got, c.want)
 		}
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"syscall"
 
 	"github.com/cookwithcravv/cravv-connect/internal/app"
 	"github.com/cookwithcravv/cravv-connect/internal/config"
@@ -93,7 +92,7 @@ func DefaultEnv() *Env {
 	return env
 }
 
-// spawnDetached starts exe in its own session with output appended to
+// spawnDetached starts exe detached from this process, with output appended to
 // logPath. The returned channel is closed if the process exits while this
 // one still runs (it keeps running after this process exits).
 func spawnDetached(exe string, args []string, logPath string) (<-chan struct{}, error) {
@@ -104,8 +103,8 @@ func spawnDetached(exe string, args []string, logPath string) (<-chan struct{}, 
 	defer logf.Close()
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	cmd, err = startDetached(cmd)
+	if err != nil {
 		return nil, err
 	}
 	exited := make(chan struct{})

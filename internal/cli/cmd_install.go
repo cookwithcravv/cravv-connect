@@ -192,15 +192,24 @@ func serviceBinary(env *Env) (string, error) {
 	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
 		bin = resolved
 	}
-	if isTemporaryBinary(bin) {
+	if isTemporaryBinary(runtime.GOOS, bin) {
 		return "", fmt.Errorf("refusing to install %s: it is a temporary build that will be deleted; "+
 			"install a built binary first, e.g. make build then bin/cravv-connect daemon install", bin)
 	}
 	return bin, nil
 }
 
-func isTemporaryBinary(bin string) bool {
-	if strings.Contains(bin, "/go-build") {
+func isTemporaryBinary(goos, bin string) bool {
+	hasPrefix := strings.HasPrefix
+	if goos == "windows" { // where letter case does not matter
+		bin = strings.ReplaceAll(bin, "/", `\`)
+		if strings.Contains(strings.ToLower(bin), `\go-build`) {
+			return true
+		}
+		hasPrefix = func(s, prefix string) bool {
+			return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+		}
+	} else if strings.Contains(bin, "/go-build") {
 		return true
 	}
 	tmps := []string{os.TempDir()}
@@ -209,7 +218,7 @@ func isTemporaryBinary(bin string) bool {
 	}
 	for _, tmp := range tmps {
 		tmp = filepath.Clean(tmp)
-		if tmp != "/" && strings.HasPrefix(bin, tmp+string(filepath.Separator)) {
+		if tmp != "/" && hasPrefix(bin, tmp+string(filepath.Separator)) {
 			return true
 		}
 	}

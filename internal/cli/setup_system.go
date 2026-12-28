@@ -11,7 +11,6 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
-	"syscall"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/privfile"
@@ -100,8 +99,8 @@ func (realSystem) StartRelay(bin string, args, extraEnv []string, logPath string
 	cmd := exec.Command(bin, args...)
 	cmd.Env = append(os.Environ(), extraEnv...)
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	cmd, err = startDetached(cmd)
+	if err != nil {
 		return fmt.Errorf("start %s: %w", bin, err)
 	}
 	return cmd.Process.Release()

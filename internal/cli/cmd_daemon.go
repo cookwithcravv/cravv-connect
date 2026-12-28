@@ -332,10 +332,10 @@ func pidGone(pf string) bool {
 	if err != nil || pid <= 0 {
 		return true
 	}
-	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	return processGone(pid)
 }
 
-// stopByPID sends SIGTERM to the pid in pf and waits for the process to exit.
+// stopByPID asks the process named in pf to exit and waits until it has.
 func stopByPID(ctx context.Context, pf string) error {
 	b, err := os.ReadFile(pf)
 	if err != nil {
@@ -345,13 +345,10 @@ func stopByPID(ctx context.Context, pf string) error {
 	if err != nil || pid <= 0 {
 		return fmt.Errorf("bad pid file %s", pf)
 	}
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
-		if errors.Is(err, syscall.ESRCH) {
-			return nil
-		}
+	if err := terminatePID(pid); err != nil {
 		return err
 	}
-	return waitGone(ctx, func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
+	return waitGone(ctx, func() bool { return processGone(pid) })
 }
 
 func newDaemonStatusCmd(env *Env) *cobra.Command {

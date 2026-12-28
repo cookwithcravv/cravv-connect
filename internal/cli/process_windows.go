@@ -1,0 +1,61 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os/exec"
+	"syscall"
+
+	"golang.org/x/sys/windows"
+)
+
+// detach makes cmd run without a window and in a process group of its own, so
+// it outlives this process and its terminal, and Ctrl+C there does not reach it.
+func detach(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		HideWindow:    true,
+		CreationFlags: windows.CREATE_NO_WINDOW | windows.CREATE_NEW_PROCESS_GROUP,
+	}
+}
+
+// startDetached detaches and starts cmd. It returns the command to wait for.
+//
+// Agents and terminals often run commands in a job, and Windows ends all of a
+// job's processes with it. So the process first asks to leave the job. A job
+// may forbid that; then the process starts inside it, which still works for as
+// long as the job lasts.
+func startDetached(cmd *exec.Cmd) (*exec.Cmd, error) {
+	detach(cmd)
+	// A Cmd starts only once, so the second attempt needs its own.
+	inJob := &exec.Cmd{
+		Path: cmd.Path, Args: cmd.Args, Env: cmd.Env, Dir: cmd.Dir, Err: cmd.Err,
+		Stdin: cmd.Stdin, Stdout: cmd.Stdout, Stderr: cmd.Stderr,
+	}
+	cmd.SysProcAttr.CreationFlags |= windows.CREATE_BREAKAWAY_FROM_JOB
+	err := cmd.Start()
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return cmd, err
+	}
+	detach(inJob)
+	return inJob, inJob.Start()
+}
+
+// processGone reports whether the process with this pid has exited. When
+// Windows does not say (another user's process), it counts as running.
+func processGone(pid int) bool {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(pid))
+	if err != nil {
+		return errors.Is(err, windows.ERROR_INVALID_PARAMETER) // no such process
+	}
+	defer windows.CloseHandle(h)
+	// An exited process stays known while anyone holds a handle to it.
+	ev, err := windows.WaitForSingleObject(h, 0)
+	return err == nil && ev == windows.WAIT_OBJECT_0
+}
+
+// terminatePID always refuses. Windows has no polite signal, and a recorded
+// pid may by now belong to another program.
+func terminatePID(pid int) error {
+	return fmt.Errorf("the daemon does not answer a stop request, and cravv-connect does not end processes by ID on Windows; "+
+		"end cravv-connect.exe in Task Manager (its recorded process ID is %d)", pid)
+}
