@@ -25,9 +25,7 @@ func newApprovalsCmd(env *Env) *cobra.Command {
 			ctx := cmd.Context()
 			return withConn(ctx, env, func(c Caller) error {
 				var r ipc.ApprovalsListResult
-				if err := withUnlock(ctx, env, c, func() error {
-					return c.Call(ctx, ipc.MethodApprovalsList, nil, &r)
-				}); err != nil {
+				if err := gated(ctx, env, c, ipc.MethodApprovalsList, nil, &r); err != nil {
 					return err
 				}
 				if len(r.Tasks) == 0 {
@@ -73,9 +71,7 @@ func reviewOne(ctx context.Context, env *Env, c Caller, n, total int, t ipc.Appr
 }
 
 func decide(ctx context.Context, env *Env, c Caller, id string, approve bool) error {
-	if err := withUnlock(ctx, env, c, func() error {
-		return c.Call(ctx, ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: id, Approve: approve}, nil)
-	}); err != nil {
+	if err := gated(ctx, env, c, ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: id, Approve: approve}, nil); err != nil {
 		return err
 	}
 	if approve {

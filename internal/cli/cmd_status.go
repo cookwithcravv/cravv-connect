@@ -70,6 +70,9 @@ func printStatus(env *Env, st ipc.StatusResult) {
 	fmt.Fprintf(w, "Outbox:      %d pending, %d held\n", st.OutboxPending, st.OutboxHeld)
 	fmt.Fprintf(w, "Inbox:       %d unread\n", st.InboxUnread)
 	fmt.Fprintf(w, "Approvals:   %d pending\n", st.PendingApprovals)
+	if len(st.Approval) > 0 {
+		fmt.Fprintf(w, "Approve by:  %s\n", terminalSafe(strings.ReplaceAll(strings.Join(st.Approval, ", "), "hello", "Windows Hello")))
+	}
 	for _, e := range st.Errors {
 		fmt.Fprintf(w, "Warning:     %s\n", terminalSafe(e))
 	}

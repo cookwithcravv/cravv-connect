@@ -4,6 +4,7 @@ package cli
 
 import (
 	"errors"
+	"io"
 	"os"
 )
 
@@ -21,3 +22,6 @@ func openTTY() (in, out *os.File, err error) {
 
 // readConsole runs read. A terminal's mode needs no care here.
 func readConsole(_, _ *os.File, _ bool, read func() error) error { return read() }
+
+// openConsole is only for Windows Hello (see Env.Console).
+var openConsole func() (io.WriteCloser, error)

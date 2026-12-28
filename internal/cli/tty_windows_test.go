@@ -173,3 +173,25 @@ func TestCtrlCAtPasswordPromptRestoresConsole(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// The number of a Windows Hello prompt goes to a console a person sees, or no
+// prompt is started.
+func TestOpenConsoleNeedsAPerson(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	oldIn, oldOut, oldErr := os.Stdin, os.Stdout, os.Stderr
+	os.Stdin, os.Stdout, os.Stderr = r, w, w // as an agent starts a program
+	defer func() { os.Stdin, os.Stdout, os.Stderr = oldIn, oldOut, oldErr }()
+	t.Setenv("MSYSTEM", "")
+	open := DefaultEnv().Console
+	if open == nil {
+		t.Fatal("no console on Windows")
+	}
+	if c, err := open(); !errors.Is(err, ErrNoTerminal) {
+		t.Fatalf("opened %v, %v", c, err)
+	}
+}
