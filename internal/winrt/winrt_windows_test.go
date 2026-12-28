@@ -1,6 +1,7 @@
 package winrt
 
 import (
+	"context"
 	"errors"
 	"runtime"
 	"syscall"
@@ -113,23 +114,32 @@ func fakeObject(t *testing.T, methods map[int]any) *Object {
 	return o
 }
 
+// writeObject stores o at an address the way COM code does. The address must
+// be a plain number until here: the runtime would update a Go pointer to the
+// stack when it moves the stack, and hide the mistake this is for.
+//
+//go:noinline
+func writeObject(address uintptr, o *Object) {
+	**(***Object)(unsafe.Pointer(&address)) = o
+}
+
 // A method can call back into Go (a window procedure does) and grow the
 // stack before it writes its result. The result variable must not have been
 // on that stack, or the method writes to memory that is no longer ours.
 func TestResultsSurviveAMovingStack(t *testing.T) {
 	want := fakeObject(t, nil)
 	o := fakeObject(t, map[int]any{
-		slotQueryInterface: func(_ *Object, _ *windows.GUID, out **Object) uintptr {
+		slotQueryInterface: func(_ *Object, _ *windows.GUID, out uintptr) uintptr {
 			growStack(256)
-			*out = want
+			writeObject(out, want)
 			return 0
 		},
-		slotFirst: func(_ *Object, arg uintptr, out **Object) uintptr {
+		slotFirst: func(_ *Object, arg, out uintptr) uintptr {
 			growStack(256)
 			if arg != 7 {
 				return 0x80070057 // E_INVALIDARG
 			}
-			*out = want
+			writeObject(out, want)
 			return 0
 		},
 	})
@@ -149,5 +159,54 @@ func TestResultsSurviveAMovingStack(t *testing.T) {
 		if err != nil || got != want {
 			t.Errorf("%s = %p, %v; want %p", name, got, err, want)
 		}
+	}
+}
+
+// An operation whose state cannot be read is cancelled: otherwise its prompt
+// would stay open with nobody waiting for the answer.
+func TestAwaitCancelsWhenTheStateIsUnreadable(t *testing.T) {
+	const fail = 0x80004005 // E_FAIL
+	for name, status := range map[string]func(*Object, *int32) uintptr{
+		"error":          func(*Object, *int32) uintptr { return fail },
+		"unknown status": func(_ *Object, s *int32) uintptr { *s = 9; return 0 },
+	} {
+		cancels := 0
+		info := fakeObject(t, map[int]any{
+			slotRelease:     func(*Object) uintptr { return 0 },
+			slotAsyncStatus: status,
+			slotAsyncCancel: func(*Object) uintptr { cancels++; return 0 },
+		})
+		op := fakeObject(t, map[int]any{
+			slotQueryInterface: func(_ *Object, _ *windows.GUID, out **Object) uintptr { *out = info; return 0 },
+		})
+		if _, err := op.AwaitInt32(context.Background(), func() {}); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+		if cancels != 1 {
+			t.Errorf("%s: cancelled %d times, want 1", name, cancels)
+		}
+	}
+}
+
+// Once the context is done, an answer that arrives at the same moment does
+// not count.
+func TestAwaitIgnoresAnAnswerAfterTheContext(t *testing.T) {
+	cancels := 0
+	info := fakeObject(t, map[int]any{
+		slotRelease:     func(*Object) uintptr { return 0 },
+		slotAsyncStatus: func(_ *Object, s *int32) uintptr { *s = asyncCompleted; return 0 },
+		slotAsyncCancel: func(*Object) uintptr { cancels++; return 0 },
+	})
+	op := fakeObject(t, map[int]any{
+		slotQueryInterface:  func(_ *Object, _ *windows.GUID, out **Object) uintptr { *out = info; return 0 },
+		slotAsyncGetResults: func(_ *Object, r *int32) uintptr { *r = 0; return 0 },
+	})
+	if r, err := op.AwaitInt32(context.Background(), func() {}); r != 0 || err != nil {
+		t.Fatalf("a completed operation gave %d, %v", r, err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	stop()
+	if _, err := op.AwaitInt32(ctx, func() {}); !errors.Is(err, context.Canceled) || cancels != 1 {
+		t.Fatalf("after the context: %v, cancelled %d times", err, cancels)
 	}
 }
