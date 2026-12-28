@@ -188,7 +188,8 @@ func TestShareSaysWhenThereIsNoListener(t *testing.T) {
 		goos, prog string
 		none       bool
 	}{
-		{"windows", `C:\my tools\cravv-connect.exe`, true},
+		{"windows", `C:\Users\$a\cravv-connect.exe`, true},
+		{"windows", `C:\my tools\cravv-connect.exe`, false},
 		{"windows", "cravv-connect", false},
 		{"darwin", "/opt/my tools/cravv-connect", false},
 	} {
@@ -213,7 +214,7 @@ func TestShareSaysWhenThereIsNoListener(t *testing.T) {
 	})
 	d.handle(ipc.MethodLinks, ipc.GateSession, func(*ipc.ConnState, json.RawMessage) (any, error) { return ipc.LinksResult{}, nil })
 	d.start()
-	cs, sess := connectWith(t, d, "claude-code", Options{WakeDir: t.TempDir(), ListenerProgram: `C:\my tools\cravv-connect.exe`, GOOS: "windows"}, nil, "")
+	cs, sess := connectWith(t, d, "claude-code", Options{WakeDir: t.TempDir(), ListenerProgram: `C:\Users\$a\cravv-connect.exe`, GOOS: "windows"}, nil, "")
 	callTool(t, cs, "session_share", map[string]any{"name": "lead"})
 	c, err := sess.Connect(t.Context())
 	if err != nil {

@@ -35,7 +35,9 @@ func TestListenerCommandPerOS(t *testing.T) {
 		{"linux", "", "/h/wake-1", "cravv-connect listen --wake-file /h/wake-1"},
 		{"windows", "cravv-connect", wake, `cravv-connect listen --wake-file "C:/Users/Jo O'Brien/.cravv-connect/wake/wake-1"`},
 		{"windows", `C:\b\cravv-connect.exe`, `C:\h\wake-1`, "C:/b/cravv-connect.exe listen --wake-file C:/h/wake-1"},
-		{"windows", `C:\my tools\cravv-connect.exe`, `C:\h\wake-1`, ""},
+		{"windows", `C:\my tools\cravv-connect.exe`, `C:\h\wake-1`,
+			`powershell -NoProfile -NonInteractive -Command "& 'C:/my tools/cravv-connect.exe' 'listen' '--wake-file' 'C:/h/wake-1'"`},
+		{"windows", `C:\Users\$a\cravv-connect.exe`, `C:\h\wake-1`, ""},
 		{"windows", "cravv-connect", `C:\Users\$a\wake-1`, ""},
 	} {
 		s := &Session{goos: tc.goos, listenerProgram: tc.prog}
@@ -54,7 +56,8 @@ func TestShareOnWindows(t *testing.T) {
 	}{
 		{"on PATH", "cravv-connect", true, false},
 		{"not on PATH", `C:\b\cravv-connect.exe`, true, true},
-		{"no form for both shells", `C:\my tools\cravv-connect.exe`, false, true},
+		{"a folder with a space", `C:\my tools\cravv-connect.exe`, true, true},
+		{"no form for both shells", `C:\Users\$a\cravv-connect.exe`, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newDaemonFake(t)

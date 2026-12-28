@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/present"
 	"github.com/cookwithcravv/cravv-connect/internal/privfile/privtest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -521,12 +523,15 @@ func TestShareWritesAPrivateWakeFile(t *testing.T) {
 	cs, sess := connectWith(t, d, "claude-code", Options{WakeDir: dir, ListenerProgram: "/opt/my tools/cravv-connect"}, nil, "")
 	text, isErr := callTool(t, cs, "session_share", map[string]any{"name": "lead"})
 	var out shareOut
-	if err := json.Unmarshal([]byte(text), &out); isErr || err != nil || strings.Contains(text, "WAKE-SECRET") || out.WakeToken != "" || out.Next != ListenerNext {
+	if err := json.Unmarshal([]byte(text), &out); isErr || err != nil || strings.Contains(text, "WAKE-SECRET") || out.WakeToken != "" || !strings.HasPrefix(out.Next, present.ForOS(ListenerNext, runtime.GOOS)) {
 		t.Fatalf("share output %v %q", isErr, text)
 	}
 	prefix := "'/opt/my tools/cravv-connect' listen --wake-file "
+	if runtime.GOOS == "windows" {
+		prefix = `powershell -NoProfile -NonInteractive -Command "& '/opt/my tools/cravv-connect' 'listen' '--wake-file' '`
+	}
 	path, ok := strings.CutPrefix(out.Listener, prefix)
-	path = strings.Trim(path, "'") // quoted when it has \ or ~, as on Windows
+	path = filepath.FromSlash(strings.Trim(path, `'"`))
 	if !ok || filepath.Dir(path) != dir {
 		t.Fatalf("listener %q", out.Listener)
 	}

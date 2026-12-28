@@ -81,12 +81,15 @@ func (s *Session) ListenerCommand(wakeFile string) (command string, ok bool) {
 	if s.goos != "windows" {
 		return shellarg.POSIX(prog) + " listen --wake-file " + shellarg.POSIX(wakeFile), true
 	}
-	prog, progOK := shellarg.WindowsProgram(prog)
-	file, fileOK := shellarg.BothWindowsShells(wakeFile)
-	if !progOK || !fileOK {
+	plain, ok := shellarg.WindowsProgram(prog)
+	if !ok { // a user folder with a space, say, and not on the PATH yet
+		return shellarg.ViaPowerShell(prog, "listen", "--wake-file", wakeFile)
+	}
+	file, ok := shellarg.BothWindowsShells(wakeFile)
+	if !ok {
 		return "", false
 	}
-	return prog + " listen --wake-file " + file, true
+	return plain + " listen --wake-file " + file, true
 }
 
 // NoListener reports whether this chat gets no listener command. A wake

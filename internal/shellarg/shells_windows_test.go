@@ -33,6 +33,16 @@ func plainCopy(t *testing.T, exe string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
+	to := copyTo(t, exe, dir)
+	prog, ok := WindowsProgram(to)
+	if !ok {
+		t.Fatalf("this path needs quotes too: %s", to)
+	}
+	return prog
+}
+
+func copyTo(t *testing.T, exe, dir string) string {
+	t.Helper()
 	b, err := os.ReadFile(exe)
 	if err != nil {
 		t.Fatal(err)
@@ -41,11 +51,7 @@ func plainCopy(t *testing.T, exe string) string {
 	if err := os.WriteFile(to, b, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	prog, ok := WindowsProgram(to)
-	if !ok {
-		t.Fatalf("this path needs quotes too: %s", to)
-	}
-	return prog
+	return to
 }
 
 // One command line gives the program the same argument in Windows
@@ -79,6 +85,12 @@ func TestRealShellsAgree(t *testing.T) {
 		}
 		t.Logf("%s not found, not tested", name)
 	}
+	// A program in the folder of a user whose name has spaces and quotes.
+	odd := filepath.Join(t.TempDir(), "Zo\u00eb O'Neil O\u2019B")
+	if err := os.Mkdir(odd, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	oddProg := copyTo(t, self, odd)
 	for name, sh := range shells {
 		for _, path := range []string{
 			`C:\Users\a\w`, `C:\Users\Jo O'Brien\w`, `C:\Users\RUNNER~1\w`, `C:\Users\José\w`,
@@ -88,12 +100,18 @@ func TestRealShellsAgree(t *testing.T) {
 			if !ok {
 				t.Fatalf("no form for %q", path)
 			}
-			cmd := exec.Command(sh[0], append(sh[1:len(sh):len(sh)], prog+" listen --wake-file "+arg)...)
-			cmd.Env = append(os.Environ(), echoEnv+"=1")
-			out, err := cmd.CombinedOutput()
-			want := "\"listen\"\n\"--wake-file\"\n" + strconv.QuoteToASCII(strings.ReplaceAll(path, `\`, "/")) + "\n"
-			if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != want {
-				t.Errorf("%s, %s: %v, got %q, want %q", name, arg, err, out, want)
+			viaPS, ok := ViaPowerShell(oddProg, "listen", "--wake-file", path)
+			if !ok {
+				t.Fatalf("no form for %q and %q", oddProg, path)
+			}
+			for _, line := range []string{prog + " listen --wake-file " + arg, viaPS} {
+				cmd := exec.Command(sh[0], append(sh[1:len(sh):len(sh)], line)...)
+				cmd.Env = append(os.Environ(), echoEnv+"=1")
+				out, err := cmd.CombinedOutput()
+				want := "\"listen\"\n\"--wake-file\"\n" + strconv.QuoteToASCII(strings.ReplaceAll(path, `\`, "/")) + "\n"
+				if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != want {
+					t.Errorf("%s, %s: %v, got %q, want %q", name, line, err, out, want)
+				}
 			}
 		}
 	}

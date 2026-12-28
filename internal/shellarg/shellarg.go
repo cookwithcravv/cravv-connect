@@ -44,7 +44,7 @@ func needsWindowsQuotes(r rune) bool {
 
 // WindowsProgram is BothWindowsShells for the program of a command line. A
 // program that needs quotes has no form: PowerShell runs a quoted path only
-// after &, which Bash does not accept.
+// after &, which Bash does not accept. ViaPowerShell is for those.
 func WindowsProgram(s string) (prog string, ok bool) {
 	prog, ok = BothWindowsShells(s)
 	if !ok || strings.HasPrefix(prog, `"`) {
@@ -52,3 +52,22 @@ func WindowsProgram(s string) (prog string, ok bool) {
 	}
 	return prog, true
 }
+
+// ViaPowerShell runs prog, whose path needs quotes, with args in a way that
+// Git Bash and PowerShell both accept: they start another PowerShell, which
+// knows how to run a quoted path. ok is false when a path has no form.
+func ViaPowerShell(prog string, args ...string) (command string, ok bool) {
+	script := "&"
+	for _, a := range append([]string{prog}, args...) {
+		if _, ok := BothWindowsShells(a); !ok {
+			return "", false
+		}
+		script += " '" + singleQuotes.Replace(strings.ReplaceAll(a, `\`, "/")) + "'"
+	}
+	return `powershell -NoProfile -NonInteractive -Command "` + script + `"`, true
+}
+
+// singleQuotes doubles everything PowerShell takes for a single quote, which
+// is how it writes one inside a single-quoted string.
+var singleQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019",
+	"\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")

@@ -56,3 +56,15 @@ func TestWindowsProgram(t *testing.T) {
 		}
 	}
 }
+
+func TestViaPowerShell(t *testing.T) {
+	const want = `powershell -NoProfile -NonInteractive -Command "& 'C:/Users/Jo O''Brien/cravv-connect.exe' 'listen' 'C:/a b/w'"`
+	if got, ok := ViaPowerShell(`C:\Users\Jo O'Brien\cravv-connect.exe`, "listen", `C:\a b\w`); !ok || got != want {
+		t.Errorf("%q %v, want %q", got, ok, want)
+	}
+	for _, args := range [][]string{{`C:\$a\x.exe`}, {`C:\a b\x.exe`, "C:\\a`b"}, {`\\server\my share\x.exe`}} {
+		if got, ok := ViaPowerShell(args[0], args[1:]...); ok || got != "" {
+			t.Errorf("ViaPowerShell(%q) = %q %v, want no form", args, got, ok)
+		}
+	}
+}

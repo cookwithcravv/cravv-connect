@@ -132,10 +132,13 @@ differences:
   written with forward slashes.
 - The listener command reads the same in both shells, for example
   `cravv-connect listen --wake-file "C:/Users/Jo O'Brien/.cravv-connect/wake/wake-<32 hex>"`.
+  When `cravv-connect` is not on the `PATH` yet and its folder needs quotes
+  (a user name with a space), the command goes through another PowerShell:
+  `powershell -NoProfile -NonInteractive -Command "& 'C:/Users/Jo Smith/...'"`.
+  The allow rules do not cover that one, so Claude Code asks first.
   Some paths have no such form: a path with `$`, a backtick or a double
-  quote, a network path, or a full path to `cravv-connect.exe` that needs
-  quotes while `cravv-connect` is not on the `PATH`. Then `session_share`
-  returns no listener command and the chat uses `wait_for_message`.
+  quote, or a network path. Then `session_share` returns no listener command
+  and the chat uses `wait_for_message`.
 - After a first install, close VS Code and every terminal and open them again,
   so that they see the new `PATH`.
 - Run `cravv-connect setup` in a terminal at the PC, not over SSH, and not
