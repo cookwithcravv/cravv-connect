@@ -18,8 +18,8 @@ func TestStartupCommand(t *testing.T) {
 		if err != nil || got != c.want {
 			t.Errorf("startupCommand = %s, %v, want %s", got, err, c.want)
 		}
-		if l, err := launcherIn(got); err != nil || l != c.launcher {
-			t.Errorf("launcherIn(%s) = %s, %v", got, l, err)
+		if l, h, ok := parseStartup(got); !ok || l != c.launcher || h != c.home {
+			t.Errorf("parseStartup(%s) = %s, %s, %v", got, l, h, ok)
 		}
 	}
 }
@@ -35,10 +35,11 @@ func TestStartupCommandTooLong(t *testing.T) {
 	}
 }
 
-func TestLauncherInRefusesOtherValues(t *testing.T) {
-	for _, v := range []string{"", `""`, `C:\x.exe --home C:\y`, `"C:\x.exe`} {
-		if l, err := launcherIn(v); err == nil {
-			t.Errorf("launcherIn(%q) = %q", v, l)
+func TestParseStartupRefusesOtherValues(t *testing.T) {
+	for _, v := range []string{"", `""`, `C:\x.exe --home C:\y`, `"C:\x.exe`, `"C:\x.exe"`, `"C:\x.exe" --home C:\y`,
+		`"C:\x.exe" --home "C:\y`, `"C:\x.exe" --home "`, `"C:\x.exe" --home ""`, `"" --home "C:\y"`, `"C:\x.exe" --home "C:\y" --more "z"`} {
+		if l, h, ok := parseStartup(v); ok {
+			t.Errorf("parseStartup(%q) = %q, %q", v, l, h)
 		}
 	}
 }

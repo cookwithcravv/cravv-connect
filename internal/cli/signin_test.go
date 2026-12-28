@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/spf13/cobra"
 )
 
 // signInEntry is the Windows sign-in entry around a fake daemon: Install and
@@ -19,6 +24,8 @@ type signInEntry struct {
 	installed bool
 	err       error
 	cannot    error // why Start does not work from here
+	off       bool  // turned off in Task Manager
+	problem   error
 
 	mu     sync.Mutex // the fake daemon answers in its own goroutine
 	stop   func()
@@ -58,6 +65,8 @@ func (s *signInEntry) Start(context.Context) error {
 	return nil
 }
 func (s *signInEntry) CanStart() error            { return s.cannot }
+func (s *signInEntry) TurnedOff() bool            { return s.off }
+func (s *signInEntry) Problem() error             { return s.problem }
 func (s *signInEntry) Stop(context.Context) error { return nil }
 
 func newSignIn(t *testing.T) (*signInEntry, *Env, func() string) {
@@ -160,4 +169,149 @@ func TestDaemonInstallHelp(t *testing.T) {
 			t.Errorf("%s: %q", goos, got)
 		}
 	}
+}
+
+const turnedOffText = "it will not start when you sign in to Windows: cravv-connect is turned off in Task Manager under Startup apps. Turn it on there."
+
+// Windows keeps an entry the user turned off, so nothing is promised then.
+func TestDaemonInstallWithTheEntryTurnedOff(t *testing.T) {
+	ctx := context.Background()
+	e, env, out := newSignIn(t)
+	e.off = true
+	if err := installDaemon(ctx, env, "windows"); err != nil {
+		t.Fatal(err)
+	}
+	if got := out(); !strings.HasPrefix(got, "The daemon is running, but "+turnedOffText+"\n") || strings.Contains(got, "will start") {
+		t.Fatalf("%q", got)
+	}
+	e.cannot = errors.New("no desktop session")
+	if err := installDaemon(ctx, env, "windows"); err == nil || !strings.Contains(err.Error(), "turned off") || strings.Contains(err.Error(), "will start") {
+		t.Fatal(err)
+	}
+}
+
+// A daemon that could not be started again is never stopped.
+func TestOutdatedDaemonIsKeptWhenItCannotRestart(t *testing.T) {
+	for name, breakIt := range map[string]func(*signInEntry){
+		"no desktop session": func(e *signInEntry) { e.cannot = errors.New("no desktop session") },
+		"no entry, from SSH": func(e *signInEntry) { e.installed, e.cannot = false, errors.New("no desktop session") },
+		"config does not load": func(e *signInEntry) {
+			if err := os.WriteFile(filepath.Join(e.fd.home, "config.toml"), []byte("broken\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, env, _ := newSignIn(t) // reports no version, so it counts as outdated
+			e.installed = true
+			e.Start(context.Background())
+			e.taken()
+			breakIt(e)
+			if restarted, err := restartOutdated(context.Background(), env); err == nil || restarted {
+				t.Fatalf("restarted %v, %v", restarted, err)
+			}
+			e.check(t, "")
+			if !daemonUp(context.Background(), env) {
+				t.Fatal("the daemon is gone")
+			}
+		})
+	}
+}
+
+func TestSetupResetKeepsADaemonThatCannotRestart(t *testing.T) {
+	e, env, _ := newSignIn(t)
+	e.installed = true
+	e.Start(context.Background())
+	e.taken()
+	e.cannot = errors.New("no desktop session")
+	s := &setup{ctx: context.Background(), env: env, w: env.Stdout, resetting: true}
+	if err := s.stopForReset(); !errors.Is(err, e.cannot) || s.stopped {
+		t.Fatalf("stopForReset = %v, stopped %v", err, s.stopped)
+	}
+	e.check(t, "")
+}
+
+func TestDaemonStartRefusedWithoutADesktop(t *testing.T) {
+	e, env, _ := newSignIn(t)
+	e.cannot = errors.New("no desktop session")
+	env.Spawn = func(string, []string, string) (<-chan struct{}, error) {
+		t.Error("a daemon was started")
+		return nil, errors.New("no")
+	}
+	if err := startDaemon(context.Background(), env); !errors.Is(err, e.cannot) {
+		t.Fatal(err)
+	}
+}
+
+// The entry does not manage the process, so only the connection says whether
+// a daemon runs. The pid in a stale file may be anyone's by now.
+func TestDaemonStopWithEntryAndStalePID(t *testing.T) {
+	e, env, out := newSignIn(t)
+	e.installed = true
+	if err := os.WriteFile(filepath.Join(e.fd.home, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if code := Main([]string{"daemon", "stop"}, env); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if got := out(); got != "Daemon is not running.\n" || time.Since(start) > 5*time.Second {
+		t.Fatalf("%q after %v", got, time.Since(start))
+	}
+}
+
+func TestDaemonStatusReportsABrokenEntry(t *testing.T) {
+	e, env, out := newSignIn(t)
+	e.problem = errors.New("the launcher is missing")
+	Main([]string{"daemon", "status"}, env)
+	if got := out(); got != "Daemon is not running.\nWarning: the launcher is missing\n" {
+		t.Fatalf("%q", got)
+	}
+	e.Start(context.Background())
+	Main([]string{"daemon", "status"}, env)
+	if got := out(); got != "Daemon is running (relay offline).\nWarning: the launcher is missing\n" {
+		t.Fatalf("%q", got)
+	}
+	e.problem = nil
+	Main([]string{"daemon", "status"}, env)
+	if got := out(); got != "Daemon is running (relay offline).\n" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// Help names what this system really has.
+func TestServiceHelpTexts(t *testing.T) {
+	fd := newFakeDaemon(t)
+	env, _, _ := fd.env(&fakePrompter{}, "")
+	root := NewRoot(env)
+	if runtime.GOOS != "windows" {
+		for path, want := range map[string]string{
+			"daemon start":     "Start the daemon (through launchd or systemd when installed); restarts one of another version",
+			"daemon uninstall": "Stop the daemon and remove the login service",
+		} {
+			if c, _, err := root.Find(strings.Fields(path)); err != nil || c.Short != want {
+				t.Errorf("%s: %q, %v", path, c.Short, err)
+			}
+		}
+		c, _, _ := root.Find([]string{"setup"})
+		if want := "Set this machine up step by step: the relay (or a LAN test relay), init, the daemon as a login service,\n" +
+			"the agent integrations, and pairing a device. Run it again at any time: it shows what is set up and\n" +
+			"offers the missing steps. On another machine, use `cravv-connect setup --join <code>` with the join\n" +
+			"code this machine shows."; c.Long != want {
+			t.Errorf("setup: %q", c.Long)
+		}
+		return
+	}
+	var walk func(*cobra.Command)
+	walk = func(c *cobra.Command) {
+		for _, w := range []string{"launchd", "systemd", "login service"} {
+			if strings.Contains(c.Short+c.Long, w) {
+				t.Errorf("%s: help names %s", c.CommandPath(), w)
+			}
+		}
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(root)
 }

@@ -23,8 +23,9 @@ var wakeFileName = regexp.MustCompile(`^wake-[0-9a-f]{32}$`)
 // maxWakeFile is more than any wake file holds.
 const maxWakeFile = 1024
 
-// removeLeftoverWakeFiles deletes wake files from before start whose token no
-// longer belongs to a session that is open or away. Only Windows needs it: it
+// removeLeftoverWakeFiles deletes wake files from before start, the time of
+// this cleanup (part of the daemon's start), whose token no longer belongs to
+// a session that is open or away. Only Windows needs it: it
 // may end the MCP server without warning, and then nothing removes its file. A
 // file that cannot be checked stays.
 func removeLeftoverWakeFiles(ctx context.Context, goos, home string, start time.Time, sessions store.SharedSessionStore, log *slog.Logger) {

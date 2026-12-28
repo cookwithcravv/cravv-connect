@@ -436,7 +436,8 @@ func TestSetupRerunOffersMissingSteps(t *testing.T) {
 		t.Fatalf("stdout\n%s", out)
 	}
 	wantAsked := []string{
-		"line: The daemon is not running. Install it as a login service and start it? (Y/n)",
+		onWindows("line: The daemon is not running. Start it now and whenever you sign in to Windows? (Y/n)",
+			"line: The daemon is not running. Install it as a login service and start it? (Y/n)"),
 		"line: Add cravv-connect to claude? (Y/n)",
 		"line: Pair a device now? (y/N)",
 	}

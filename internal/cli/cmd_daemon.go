@@ -13,7 +13,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/logfile"
 	"github.com/spf13/cobra"
@@ -94,9 +93,10 @@ func daemonUp(ctx context.Context, env *Env) bool {
 
 func newDaemonStartCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
-		Use:   "start",
-		Short: "Start the daemon (through launchd or systemd when installed); restarts one of another version",
-		Args:  cobra.NoArgs,
+		Use: "start",
+		Short: onWindows("Start the daemon; restarts one of another version",
+			"Start the daemon (through launchd or systemd when installed); restarts one of another version"),
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			if daemonUp(ctx, env) {
@@ -125,7 +125,7 @@ func startDaemon(ctx context.Context, env *Env) error {
 	}
 	// The daemon refuses to run without a relay: say so now, not after
 	// waiting for a daemon that cannot come up.
-	if _, err := config.LoadReady(paths); err != nil {
+	if err := canStart(env, paths); err != nil {
 		return err
 	}
 	var exited <-chan struct{} // nil (never ready) for the login service
@@ -211,6 +211,14 @@ func restartOutdated(ctx context.Context, env *Env) (bool, error) {
 	if !ok || st.Version == now {
 		return false, nil
 	}
+	paths, err := env.Paths()
+	if err != nil {
+		return false, err
+	}
+	if err := canStart(env, paths); err != nil {
+		return false, fmt.Errorf("the daemon was left running (it runs %s, this is %s) because it could not be started again: %w",
+			orUnknown(st.Version), now, err)
+	}
 	if err := stopDaemon(ctx, env); err != nil {
 		return false, fmt.Errorf("restart the daemon (it runs %s, this is %s): %w", orUnknown(st.Version), now, err)
 	}
@@ -219,8 +227,9 @@ func restartOutdated(ctx context.Context, env *Env) (bool, error) {
 	}
 	fmt.Fprintf(env.Stdout, "Restarted the daemon (was %s, now %s).\n", orUnknown(st.Version), now)
 	if again, ok := daemonStatus(ctx, env); ok && again.Version != now {
-		fmt.Fprintf(env.Stderr, "Warning: the daemon still reports version %s: its login service runs another binary. "+
-			"Run `cravv-connect daemon install` to point it at this one.\n", terminalSafe(orUnknown(again.Version)))
+		fmt.Fprintf(env.Stderr, "Warning: the daemon still reports version %s: its %s runs another binary. "+
+			"Run `cravv-connect daemon install` to point it at this one.\n", terminalSafe(orUnknown(again.Version)),
+			onWindows("sign-in entry", "login service"))
 	}
 	return true, nil
 }
@@ -256,7 +265,9 @@ func stopDaemon(ctx context.Context, env *Env) error {
 
 // stopDaemonReport stops the daemon: through the login service when one is
 // installed, then over its socket if a daemon still answers there (one
-// started by hand). It reports whether anything was stopped.
+// started by hand). A Windows sign-in entry does not know whether the daemon
+// runs, so there only the connection counts. It reports whether anything was
+// stopped.
 func stopDaemonReport(ctx context.Context, env *Env) (bool, error) {
 	paths, err := env.Paths()
 	if err != nil {
@@ -267,7 +278,7 @@ func stopDaemonReport(ctx context.Context, env *Env) (bool, error) {
 	// exited waits for the process too, not only for its socket, so a start
 	// right after never races the old daemon, and Windows lets go of its files.
 	exited := func() bool { return !hasPID || processGone(pid) }
-	if env.Service != nil && env.Service.Installed() {
+	if _, ok := signIn(env); !ok && env.Service != nil && env.Service.Installed() {
 		if err := env.Service.Stop(ctx); err != nil {
 			return false, err
 		}
@@ -355,9 +366,17 @@ func newDaemonStatusCmd(env *Env) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			warn := func() {
+				if s, ok := signIn(env); ok {
+					if err := s.Problem(); err != nil {
+						fmt.Fprintf(env.Stdout, "Warning: %s\n", terminalSafe(err.Error()))
+					}
+				}
+			}
 			c, err := connect(ctx, env)
 			if err != nil {
 				fmt.Fprintln(env.Stdout, "Daemon is not running.")
+				warn()
 				return nil
 			}
 			defer c.Close()
@@ -370,6 +389,7 @@ func newDaemonStatusCmd(env *Env) *cobra.Command {
 				relay = "connected"
 			}
 			fmt.Fprintf(env.Stdout, "Daemon is running (relay %s).\n", relay)
+			warn()
 			return nil
 		},
 	}

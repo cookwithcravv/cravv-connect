@@ -174,34 +174,37 @@ func installDaemon(ctx context.Context, env *Env, goos string) error {
 	return nil
 }
 
-// startChecker is implemented by a service that cannot start the daemon from
-// everywhere (on Windows, not from SSH).
-type startChecker interface{ CanStart() error }
-
 // installAtSignIn sets up the Windows sign-in entry. That entry only starts
 // the daemon, so a running one (perhaps another version) is stopped here
-// first, and only once the entry is in place.
+// first, once the entry is in place and the daemon can be started again.
 func installAtSignIn(ctx context.Context, env *Env, bin string) error {
+	paths, err := env.Paths()
+	if err != nil {
+		return err
+	}
 	running := daemonUp(ctx, env)
 	if err := env.ServiceSetup.Install(ctx, bin); err != nil {
 		return err
 	}
+	promise, on := signInPromise(env)
 	if running {
-		if c, ok := env.ServiceSetup.(startChecker); ok {
-			if err := c.CanStart(); err != nil {
-				return fmt.Errorf("the daemon will start when you sign in to Windows; the one running now was left as it is: %w", err)
-			}
+		if err := canStart(env, paths); err != nil {
+			return fmt.Errorf("the daemon running now was left as it is: %w\nAbout sign-in: %s", err, promise)
 		}
 		if err := stopDaemon(ctx, env); err != nil {
-			return fmt.Errorf("the daemon will start when you sign in to Windows, but the one running now did not stop: %w", err)
+			return fmt.Errorf("the daemon running now did not stop: %w\nAbout sign-in: %s", err, promise)
 		}
 	}
 	if !daemonUp(ctx, env) {
 		if err := startDaemon(ctx, env); err != nil {
-			return fmt.Errorf("the daemon will start when you sign in to Windows, but it did not start now: %w", err)
+			return fmt.Errorf("the daemon did not start now: %w\nAbout sign-in: %s", err, promise)
 		}
 	}
-	fmt.Fprintln(env.Stdout, "The daemon is running and will start when you sign in to Windows.")
+	if on {
+		fmt.Fprintln(env.Stdout, "The daemon is running and will start when you sign in to Windows.")
+	} else {
+		fmt.Fprintln(env.Stdout, "The daemon is running, but "+promise)
+	}
 	fmt.Fprintln(env.Stdout, "Windows does not restart it after a crash: run `cravv-connect daemon start` if that happens.")
 	return nil
 }
@@ -209,7 +212,7 @@ func installAtSignIn(ctx context.Context, env *Env, bin string) error {
 func newDaemonUninstallCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "uninstall",
-		Short: "Stop the daemon and remove the login service",
+		Short: onWindows("Stop the daemon and no longer start it when you sign in to Windows", "Stop the daemon and remove the login service"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return uninstallDaemon(cmd.Context(), env, runtime.GOOS)

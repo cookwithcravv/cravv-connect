@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -223,6 +224,18 @@ func TestOfferRemoveAndUnpair(t *testing.T) {
 	}
 }
 
+func TestClaudeNotFoundText(t *testing.T) {
+	for goos, want := range map[string]string{
+		"darwin":  "claude not found by the daemon: set CRAVV_CLAUDE in the daemon's service environment",
+		"linux":   "claude not found by the daemon: set CRAVV_CLAUDE in the daemon's service environment",
+		"windows": "claude not found by the daemon: set CRAVV_CLAUDE as a saved user environment variable, then restart the daemon from a new terminal",
+	} {
+		if got := claudeNotFoundText(goos); got != want {
+			t.Errorf("%s: %q", goos, got)
+		}
+	}
+}
+
 // An offer is refused when the daemon cannot find claude, the only agent
 // it could run, unless forced; nothing is stored then.
 func TestOfferSetNeedsClaude(t *testing.T) {
@@ -231,7 +244,7 @@ func TestOfferSetNeedsClaude(t *testing.T) {
 	svc.SetClaudeCheck(func() error { return ErrClaudeNotFound })
 	in := OfferInput{Peer: "mac", Label: "trainer", Folder: proj, Permission: core.PermTasksAuto}
 	_, err := svc.Set(ctx, in, AuthPassword)
-	if !errors.Is(err, ErrClaudeNotFound) || err.Error() != "claude not found by the daemon: set CRAVV_CLAUDE in the daemon's service environment" {
+	if !errors.Is(err, ErrClaudeNotFound) || err.Error() != claudeNotFoundText(runtime.GOOS) {
 		t.Fatalf("without claude: %v", err)
 	}
 	if list, _ := svc.List(ctx, ""); len(list) != 0 {

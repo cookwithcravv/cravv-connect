@@ -19,11 +19,21 @@ import (
 // Windows Hello prompt requires.
 const startupKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 
+// approvedKey is where Windows keeps which of those entries the user turned
+// off (Task Manager, Settings).
+const approvedKey = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
+
 // RunKey starts the daemon at sign-in through a value under Key. Windows does
 // not start it again after a crash.
 type RunKey struct {
 	Cfg ServiceConfig
 	Key string // under HKEY_CURRENT_USER
+	// ApprovedKey is only read, never written: turning the entry off is the
+	// user's choice.
+	ApprovedKey string
+	// OwnHome is set when CRAVV_HOME names the state folder, as tests and
+	// separate daemons do.
+	OwnHome bool
 	// Launch starts the launcher; nil starts it for real.
 	Launch func(bin string, args []string) error
 	// OnDesktop reports whether this process runs in a desktop session; nil
@@ -33,7 +43,7 @@ type RunKey struct {
 
 // NewService returns this user's sign-in entry.
 func NewService(cfg ServiceConfig, _ Runner) (Service, error) {
-	return &RunKey{Cfg: cfg, Key: startupKey}, nil
+	return &RunKey{Cfg: cfg, Key: startupKey, ApprovedKey: approvedKey, OwnHome: os.Getenv("CRAVV_HOME") != ""}, nil
 }
 
 func (r *RunKey) value() (string, error) {
@@ -46,13 +56,36 @@ func (r *RunKey) value() (string, error) {
 	return v, err
 }
 
-func (r *RunKey) Installed() bool {
+// entry returns the launcher of this state folder's entry. other is the state
+// folder of an entry that belongs to another one. Both are empty without an
+// entry, and for a value cravv-connect did not make.
+func (r *RunKey) entry() (launcher, other string, err error) {
 	v, err := r.value()
-	return err == nil && v != ""
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("startup entry: %w", err)
+	}
+	launcher, home, ok := parseStartup(v)
+	switch {
+	case !ok:
+		return "", "", nil
+	case !strings.EqualFold(filepath.Clean(home), filepath.Clean(r.Cfg.CravvHome)):
+		return "", home, nil
+	}
+	return launcher, "", nil
+}
+
+// Installed reports whether the entry starts the daemon of this state folder.
+func (r *RunKey) Installed() bool {
+	launcher, _, err := r.entry()
+	return err == nil && launcher != ""
 }
 
 // Install writes the entry for the launcher beside bin. It does not start the
-// daemon: the caller first stops one that runs already.
+// daemon: the caller first stops one that runs already. There is one entry, so
+// one that belongs to another state folder is not replaced.
 func (r *RunKey) Install(_ context.Context, bin string) error {
 	dir := filepath.Dir(bin)
 	if !strings.EqualFold(filepath.Base(bin), programName) {
@@ -66,6 +99,12 @@ func (r *RunKey) Install(_ context.Context, bin string) error {
 	if err != nil {
 		return err
 	}
+	if _, other, err := r.entry(); err != nil {
+		return err
+	} else if other != "" {
+		return fmt.Errorf("Windows already starts the daemon with the state folder %s at sign-in, and there can be only one; "+
+			"to change that, first run `cravv-connect daemon uninstall` with CRAVV_HOME set to that folder", other)
+	}
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, r.Key, registry.SET_VALUE)
 	if err != nil {
 		return fmt.Errorf("startup entry: %w", err)
@@ -77,8 +116,15 @@ func (r *RunKey) Install(_ context.Context, bin string) error {
 	return nil
 }
 
-// Uninstall removes the entry. One that is gone already is not an error.
+// Uninstall removes the entry, unless it belongs to another state folder. One
+// that is gone already is not an error.
 func (r *RunKey) Uninstall(context.Context) error {
+	if _, other, err := r.entry(); err != nil {
+		return err
+	} else if other != "" {
+		return fmt.Errorf("the sign-in entry belongs to the daemon with the state folder %s and was left as it is; "+
+			"`cravv-connect daemon stop` stops the one with the state folder %s", other, r.Cfg.CravvHome)
+	}
 	k, err := registry.OpenKey(registry.CURRENT_USER, r.Key, registry.SET_VALUE)
 	if err == nil {
 		defer k.Close()
@@ -90,23 +136,65 @@ func (r *RunKey) Uninstall(context.Context) error {
 	return nil
 }
 
-// CanStart returns an error outside a desktop session (SSH, a service): a
-// daemon started there would stay there and could never show the Windows Hello
-// prompt.
+// CanStart returns why the daemon must not or cannot start from here. Outside
+// a desktop session (SSH, a service) it would stay there and could never show
+// the Windows Hello prompt; without an entry, one with its own CRAVV_HOME may
+// still start there.
 func (r *RunKey) CanStart() error {
-	onDesktop := r.OnDesktop
-	if onDesktop == nil {
-		onDesktop = inDesktopSession
-	}
-	ok, err := onDesktop()
+	launcher, _, err := r.entry()
 	if err != nil {
-		return fmt.Errorf("check for a desktop session: %w", err)
+		return err
 	}
-	if !ok {
-		return errors.New("this terminal is not in a Windows desktop session (SSH, for example), and Windows Hello needs the daemon in one; " +
-			"run `cravv-connect daemon start` in a terminal on the PC itself, or sign in there again")
+	if launcher != "" || !r.OwnHome {
+		onDesktop := r.OnDesktop
+		if onDesktop == nil {
+			onDesktop = inDesktopSession
+		}
+		ok, err := onDesktop()
+		if err != nil {
+			return fmt.Errorf("check for a desktop session: %w", err)
+		}
+		if !ok {
+			return errors.New("this terminal is not in a Windows desktop session (SSH, for example), and Windows Hello needs the daemon in one; " +
+				"run `cravv-connect daemon start` in a terminal on the PC itself")
+		}
+	}
+	return checkPrograms(launcher)
+}
+
+// Problem returns why the entry cannot start the daemon.
+func (r *RunKey) Problem() error {
+	launcher, _, err := r.entry()
+	if err != nil {
+		return err
+	}
+	return checkPrograms(launcher)
+}
+
+// checkPrograms checks that an entry's launcher and the program it starts
+// exist; an empty launcher (no entry) is fine.
+func checkPrograms(launcher string) error {
+	if launcher == "" {
+		return nil
+	}
+	for _, p := range []string{launcher, filepath.Join(filepath.Dir(launcher), programName)} {
+		if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+			return fmt.Errorf("the sign-in entry needs %s, which is missing; install cravv-connect again, then run `cravv-connect daemon install`", p)
+		}
 	}
 	return nil
+}
+
+// TurnedOff reports whether the user turned the entry off. Windows keeps that
+// next to the entry: a value of the same name whose first byte is odd.
+func (r *RunKey) TurnedOff() bool {
+	k, err := registry.OpenKey(registry.CURRENT_USER, r.ApprovedKey, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer k.Close()
+	b, _, err := k.GetBinaryValue(runValueName)
+	return err == nil && len(b) > 0 && b[0]&1 == 1
 }
 
 // Start runs the entry's launcher now.
@@ -114,20 +202,19 @@ func (r *RunKey) Start(context.Context) error {
 	if err := r.CanStart(); err != nil {
 		return err
 	}
-	v, err := r.value()
-	if err != nil {
-		return fmt.Errorf("startup entry: %w", err)
-	}
-	launcher, err := launcherIn(v)
+	launcher, _, err := r.entry()
 	if err != nil {
 		return err
+	}
+	if launcher == "" {
+		return errors.New("there is no sign-in entry; run `cravv-connect daemon install`")
 	}
 	launch := r.Launch
 	if launch == nil {
 		launch = launchDetached
 	}
 	if err := launch(launcher, []string{"--home", r.Cfg.CravvHome}); err != nil {
-		return fmt.Errorf("start the daemon (`cravv-connect daemon install` repairs a startup entry that points to an old folder): %w", err)
+		return fmt.Errorf("start the daemon: %w", err)
 	}
 	return nil
 }

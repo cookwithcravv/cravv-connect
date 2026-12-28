@@ -33,12 +33,18 @@ func quoteArg(path string) string {
 	return `"` + path + end + `"`
 }
 
-// launcherIn returns the program a startup entry runs.
-func launcherIn(value string) (string, error) {
-	rest, quoted := strings.CutPrefix(value, `"`)
-	launcher, _, closed := strings.Cut(rest, `"`)
-	if !quoted || !closed || launcher == "" {
-		return "", fmt.Errorf("the startup entry is not one cravv-connect made (%q); run `cravv-connect daemon install` again", value)
+// parseStartup returns the program and the state folder of an entry
+// startupCommand made; ok is false for any other value.
+func parseStartup(value string) (launcher, home string, ok bool) {
+	launcher, home, ok = strings.Cut(value, `" --home "`)
+	if !ok || !strings.HasPrefix(launcher, `"`) || !strings.HasSuffix(home, `"`) {
+		return "", "", false
 	}
-	return launcher, nil
+	launcher, home = launcher[1:], home[:len(home)-1]
+	if launcher == "" || home == "" || strings.Contains(launcher+home, `"`) {
+		return "", "", false
+	}
+	// quoteArg doubled the backslashes at the end.
+	bare := strings.TrimRight(home, `\`)
+	return launcher, bare + strings.Repeat(`\`, (len(home)-len(bare))/2), true
 }
