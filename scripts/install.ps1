@@ -208,6 +208,11 @@ public static extern uint GetLongPathNameW(string path, System.Text.StringBuilde
     $got = [BitConverter]::ToString($sha256.ComputeHash($zip.ToArray())).Replace('-', '').ToLowerInvariant()
     if ($got -ne "$want") { Die "checksum mismatch for $name.zip (expected $want, got $got); nothing was installed" }
 
+    # Session 0 is that of services and of SSH. Windows Hello cannot appear
+    # there, so `daemon start` is refused, except with a home of its own.
+    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+    $canStart = $session -ne 0 -or [bool]$env:CRAVV_HOME
+
     $programs = 'cravv-connect.exe', 'cravv-connect-background.exe', 'cravv-relay.exe'
     $main = [IO.Path]::Combine($dir, 'cravv-connect.exe')
     $id = [Guid]::NewGuid().ToString('N')
@@ -249,6 +254,13 @@ public static extern uint GetLongPathNameW(string path, System.Text.StringBuilde
                 } catch {
                     $statusUnknown = $true
                 }
+            }
+            if (-not $canStart -and ($wasRunning -or $statusUnknown)) {
+                $state = 'the daemon is running'
+                if ($statusUnknown) { $state = 'the daemon may be running' }
+                # It was not stopped, so it is not started below either.
+                $wasRunning = $false
+                Die "$state, and Windows does not let it be started again from here (SSH or a service), so nothing was changed. Run the update at the PC itself"
             }
             if ($wasRunning) {
                 Say 'Stopping the daemon...'
@@ -353,5 +365,10 @@ public static extern uint GetLongPathNameW(string path, System.Text.StringBuilde
         Say ''
         Say 'Next, on the first machine:  cravv-connect setup'
         Say 'On every other machine:      cravv-connect setup --join <code>'
+        if (-not $canStart) {
+            Say ''
+            Say 'cravv-connect setup must be run at the PC itself: Windows Hello cannot ask you'
+            Say 'over SSH.'
+        }
     }
 }

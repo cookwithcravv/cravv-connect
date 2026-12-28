@@ -125,6 +125,8 @@ func newPC(t *testing.T, shell string, r *fakeRelease) *pc {
 		t.Fatal(err)
 	}
 	r.set("script/install.ps1", script)
+	// A person at the PC, wherever the tests run: CI may be in session 0.
+	p.patchScript(sessionLine, desktopSession)
 	return p
 }
 
@@ -151,6 +153,14 @@ func convertPath(t *testing.T, path string, convert func(path, buf *uint16, bufl
 	}
 	return windows.UTF16ToString(buf)
 }
+
+// sessionLine finds out which Windows session the script runs in. Session 0
+// is that of services and of SSH, where no window can appear.
+const (
+	sessionLine    = "    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId"
+	desktopSession = "    $session = 1"
+	sshSession     = "    $session = 0"
+)
 
 type psResult struct {
 	code           int
@@ -623,6 +633,50 @@ func TestInstallPs1StagedFilesVanish(t *testing.T) {
 			wantText(t, res.stderr, "install.ps1: cannot replace the programs in ")
 			p.wantPrograms("v1.0.0")
 		}
+	})
+}
+
+// Over SSH the daemon could be stopped but not started again, so an update
+// stops before that. Without a daemon, or with CRAVV_HOME set, it goes on.
+func TestInstallPs1OverSSH(t *testing.T) {
+	r := newFakeRelease(t, "v1.2.3", "v1.2.3", "v1.0.0")
+	const atThePC = "Run the update at the PC itself"
+	eachPowerShell(t, func(t *testing.T, shell string) {
+		p := newPC(t, shell, r)
+		p.patchScript(desktopSession, sshSession)
+		res := p.mustInstall("CRAVV_VERSION=v1.0.0")
+		p.wantPrograms("v1.0.0")
+		wantText(t, res.stdout, "cravv-connect setup must be run at the PC itself")
+
+		for _, state := range []string{"running", "mute"} { // mute: status fails
+			p.calls()
+			p.setDaemon(state, "")
+			res := p.install()
+			if res.code == 0 {
+				t.Errorf("%s: updated", state)
+			}
+			wantText(t, res.stderr, "install.ps1: ", "nothing was changed", atThePC)
+			if got, want := p.calls(), []string{"v1.0.0 daemon status"}; !slices.Equal(got, want) {
+				t.Errorf("%s: asked %q, want %q", state, got, want)
+			}
+			p.wantPrograms("v1.0.0")
+			if err := os.Remove(filepath.Join(p.daemon, state)); err != nil {
+				t.Errorf("%s: the daemon's state changed: %v", state, err)
+			}
+		}
+
+		p.mustInstall()
+		if got, want := p.calls(), []string{"v1.0.0 daemon status"}; !slices.Equal(got, want) {
+			t.Errorf("nothing running: asked %q, want %q", got, want)
+		}
+		p.wantPrograms("v1.2.3")
+
+		p.setDaemon("running", "")
+		p.mustInstall("CRAVV_VERSION=v1.0.0", "CRAVV_HOME="+t.TempDir())
+		if got, want := p.calls(), []string{"v1.2.3 daemon status", "v1.2.3 daemon stop", "v1.0.0 daemon start"}; !slices.Equal(got, want) {
+			t.Errorf("CRAVV_HOME: asked %q, want %q", got, want)
+		}
+		p.wantPrograms("v1.0.0")
 	})
 }
 
