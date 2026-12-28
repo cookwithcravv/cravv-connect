@@ -1,6 +1,7 @@
 package logfile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -76,5 +77,61 @@ func TestOversizeWriteGoesToAFreshFile(t *testing.T) {
 	w.Close()
 	if read(t, p) != big || read(t, p+".1") != "ab\n" {
 		t.Fatalf("current %q, .1 %q", read(t, p), read(t, p+".1"))
+	}
+}
+
+// Windows refuses to rename a file another program has open (someone
+// following the log). The log keeps going in the same file, and once the
+// rename works again no old file has been lost.
+func TestKeepsLoggingWhileTheFileCannotBeRenamed(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "daemon.log")
+	w, err := Open(p, 5, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.appendOnFail = true
+	write := func(s string) {
+		t.Helper()
+		if n, err := w.Write([]byte(s)); err != nil || n != len(s) {
+			t.Fatalf("write %q: n=%d err=%v", s, n, err)
+		}
+	}
+	for _, s := range []string{"aaaa\n", "bbbb\n", "cccc\n"} {
+		write(s)
+	}
+	w.rename = func(from, to string) error {
+		if from == p {
+			return errors.New("in use by another process")
+		}
+		return os.Rename(from, to)
+	}
+	for _, s := range []string{"d1\n", "d2\n", "d3\n", "d4\n"} {
+		write(s)
+	}
+	if got := read(t, p); got != "cccc\nd1\nd2\nd3\nd4\n" {
+		t.Fatalf("current = %q", got)
+	}
+	w.rename = os.Rename
+	write("e\n")
+	for name, want := range map[string]string{p: "e\n", p + ".1": "cccc\nd1\nd2\nd3\nd4\n", p + ".2": "bbbb\n", p + ".3": "aaaa\n"} {
+		if got := read(t, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// Elsewhere a failed rotation is reported to the caller, as before.
+func TestFailedRotationIsAnError(t *testing.T) {
+	w, err := Open(filepath.Join(t.TempDir(), "daemon.log"), 5, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.appendOnFail = false
+	w.rename = func(string, string) error { return errors.New("no") }
+	w.Write([]byte("aaaa\n"))
+	if _, err := w.Write([]byte("bbbb\n")); err == nil || err.Error() != "no" {
+		t.Fatalf("err = %v", err)
 	}
 }

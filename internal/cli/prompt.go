@@ -2,9 +2,7 @@ package cli
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
-	"os"
 	"strings"
 
 	"golang.org/x/term"
@@ -19,30 +17,21 @@ type Prompter interface {
 	Line(prompt, def string) (string, error)
 }
 
-// ErrNoTerminal is returned when no controlling terminal is available.
-var ErrNoTerminal = errors.New("this command needs a person at a terminal (no /dev/tty)")
-
-// TTYPrompter talks to /dev/tty directly, so piped stdin or stdout (for
-// example an agent running the CLI) can never supply the password.
+// TTYPrompter talks to the terminal itself (openTTY), so piped stdin
+// or stdout (for example an agent running the CLI) can never supply the
+// password.
 type TTYPrompter struct{}
 
-func openTTY() (*os.File, error) {
-	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return nil, ErrNoTerminal
-	}
-	return f, nil
-}
-
 func (TTYPrompter) Password(prompt string) (string, error) {
-	tty, err := openTTY()
+	in, out, err := openTTY()
 	if err != nil {
 		return "", err
 	}
-	defer tty.Close()
-	fmt.Fprint(tty, prompt)
-	b, err := term.ReadPassword(int(tty.Fd()))
-	fmt.Fprintln(tty)
+	defer in.Close()
+	defer out.Close()
+	fmt.Fprint(out, prompt)
+	b, err := term.ReadPassword(int(in.Fd()))
+	fmt.Fprintln(out)
 	if err != nil {
 		return "", ErrNoTerminal
 	}
@@ -50,17 +39,18 @@ func (TTYPrompter) Password(prompt string) (string, error) {
 }
 
 func (TTYPrompter) Line(prompt, def string) (string, error) {
-	tty, err := openTTY()
+	in, out, err := openTTY()
 	if err != nil {
 		return "", err
 	}
-	defer tty.Close()
+	defer in.Close()
+	defer out.Close()
 	if def != "" {
-		fmt.Fprintf(tty, "%s [%s]: ", prompt, def)
+		fmt.Fprintf(out, "%s [%s]: ", prompt, def)
 	} else {
-		fmt.Fprintf(tty, "%s: ", prompt)
+		fmt.Fprintf(out, "%s: ", prompt)
 	}
-	line, err := bufio.NewReader(tty).ReadString('\n')
+	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && line == "" {
 		return "", ErrNoTerminal
 	}

@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 )
 
 // The wake token reaches the listener through a file only this user can
@@ -15,7 +17,7 @@ import (
 // `zsh -c <command>`, so anything in the command text (a printf or echo
 // builtin included) is visible in ps to every local user, and the command
 // text is also stored in the chat transcript. The file lives in the
-// state directory (0700), is 0600, is written with O_EXCL and is removed
+// state directory, both private, is written with O_EXCL and is removed
 // when the session closes or this MCP server exits.
 
 var errNoWakeDir = errors.New("no wake directory configured")
@@ -26,10 +28,7 @@ func (s *Session) WriteWakeFile(token string) (string, error) {
 	if s.wakeDir == "" {
 		return "", errNoWakeDir
 	}
-	if err := os.MkdirAll(s.wakeDir, 0o700); err != nil {
-		return "", err
-	}
-	if err := os.Chmod(s.wakeDir, 0o700); err != nil {
+	if err := privfile.MkdirAll(s.wakeDir); err != nil {
 		return "", err
 	}
 	var b [16]byte
@@ -37,7 +36,7 @@ func (s *Session) WriteWakeFile(token string) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(s.wakeDir, "wake-"+hex.EncodeToString(b[:]))
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := privfile.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return "", err
 	}

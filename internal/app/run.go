@@ -15,6 +15,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 )
 
 // Run builds the daemon and the IPC server and runs both until ctx ends or one
@@ -52,7 +53,7 @@ func listenWithPID(paths config.Paths) (net.Listener, func(), error) {
 	}
 	pid := strconv.Itoa(os.Getpid())
 	pf := paths.PIDFile()
-	if err := os.WriteFile(pf, []byte(pid), 0o600); err != nil {
+	if err := privfile.WriteFile(pf, []byte(pid)); err != nil {
 		ln.Close()
 		return nil, nil, fmt.Errorf("write pid file: %w", err)
 	}

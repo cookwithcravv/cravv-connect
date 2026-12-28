@@ -11,9 +11,9 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
-	"syscall"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 	"github.com/cookwithcravv/cravv-connect/internal/relayproto"
 )
 
@@ -91,7 +91,7 @@ func (realSystem) RelayHealthy(ctx context.Context, origin string) error {
 }
 
 func (realSystem) StartRelay(bin string, args, extraEnv []string, logPath string) error {
-	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	logf, err := privfile.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY)
 	if err != nil {
 		return err
 	}
@@ -99,8 +99,8 @@ func (realSystem) StartRelay(bin string, args, extraEnv []string, logPath string
 	cmd := exec.Command(bin, args...)
 	cmd.Env = append(os.Environ(), extraEnv...)
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	cmd, err = startDetached(cmd)
+	if err != nil {
 		return fmt.Errorf("start %s: %w", bin, err)
 	}
 	return cmd.Process.Release()

@@ -18,6 +18,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/keys"
 	"github.com/cookwithcravv/cravv-connect/internal/pake"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 	"github.com/cookwithcravv/cravv-connect/internal/store/sqlite"
 	"github.com/cookwithcravv/cravv-connect/internal/transport"
@@ -85,7 +86,7 @@ func New(opts Options) (*Daemon, error) {
 		}
 		tested = &r
 	}
-	if err := os.MkdirAll(opts.Paths.Files, 0o700); err != nil {
+	if err := privfile.EnsureDir(opts.Paths.Files); err != nil {
 		return nil, err
 	}
 	db, err := sqlite.Open(opts.Paths.DB)
