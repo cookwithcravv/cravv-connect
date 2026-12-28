@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -703,5 +704,49 @@ func TestSetupSkipsCurrentAgentsAndUpdatesOlderOnes(t *testing.T) {
 		if !slices.Equal(r.prompt.asked, []string{"line: Pair a device now? (y/N)"}) && !slices.Equal(r.prompt.asked, []string{"line: Pair a device now? (Y/n)"}) {
 			t.Fatalf("%+v: asked %q", tc, r.prompt.asked)
 		}
+	}
+}
+
+// On Windows with only the VS Code extension there is no claude command:
+// setup installs the rest, prints the MCP entry to add by hand and goes on.
+// Elsewhere a missing claude command still ends setup.
+func TestSetupWithoutTheClaudeCommand(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		code int
+	}{{"windows", 0}, {"darwin", 1}} {
+		t.Run(tc.goos, func(t *testing.T) {
+			r := newSetupRig(t, connected)
+			r.configure(t, "https://relay.example.com")
+			r.daemon.up()
+			home := t.TempDir()
+			if err := os.Mkdir(filepath.Join(home, ".claude"), 0o700); err != nil { // Claude Code is here
+				t.Fatal(err)
+			}
+			r.env.Agents = install.NewRegistry(&install.Claude{Home: home, GOOS: tc.goos,
+				LookPath: func(string) (string, error) { return "", errors.New("not found") }}, r.codex)
+			r.env.Executable = func() (string, error) { return `C:\Users\a\cravv-connect.exe`, nil }
+			if code := r.run("--yes"); code != tc.code {
+				t.Fatalf("code %d stderr %s", code, r.errb.String())
+			}
+			out := r.out.String()
+			if tc.code != 0 {
+				if !strings.Contains(r.errb.String(), "claude CLI not found on PATH; install Claude Code first") || strings.Contains(out, "mcpServers") {
+					t.Fatalf("stderr %s\n%s", r.errb.String(), out)
+				}
+				return
+			}
+			for _, want := range []string{`%USERPROFILE%\.claude.json`, `"mcpServers"`, `"command": "C:\\Users\\a\\cravv-connect.exe"`, "Setup is complete."} {
+				if !strings.Contains(out, want) {
+					t.Errorf("output lacks %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "Installed cravv-connect for claude") {
+				t.Errorf("claims a complete install:\n%s", out)
+			}
+			if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "cravv", "SKILL.md")); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }

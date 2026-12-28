@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"syscall"
 
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
@@ -52,6 +53,7 @@ func newMCPCmd(env *Env) *cobra.Command {
 				AgentSession:    agentSessionFromEnv(os.Getenv),
 				WakeDir:         filepath.Join(paths.Home, "wake"),
 				ListenerProgram: listenerProgram(env, exec.LookPath),
+				GOOS:            runtime.GOOS,
 				RunToken:        os.Getenv(daemon.EnvRunToken),
 			})
 			if ctx.Err() != nil && cmd.Context().Err() == nil {
@@ -65,8 +67,8 @@ func newMCPCmd(env *Env) *cobra.Command {
 }
 
 // listenerProgram is how the listener command names this binary: plain
-// cravv-connect when that is what PATH finds (it matches the allow rule
-// Bash(cravv-connect listen:*)), else the absolute path.
+// cravv-connect when that is what PATH finds (it matches the allow rules
+// for cravv-connect listen), else the absolute path.
 func listenerProgram(env *Env, lookPath func(string) (string, error)) string {
 	if env.Executable == nil {
 		return "cravv-connect"

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/cookwithcravv/cravv-connect/internal/shellarg"
 )
 
 // Claude Code allow rules (v2 spec 7.4). By default every tool that only
@@ -26,10 +28,10 @@ var (
 
 func mcpRule(tool string) string { return "mcp__" + ServerName + "__" + tool }
 
-// claudeAllowRules returns the rules to allow. The listener is allowed both
-// as plain cravv-connect (the MCP server uses that name when PATH finds
-// this binary) and by bin's path.
-func claudeAllowRules(bin string, allowSend bool) []string {
+// allowRules returns the rules to allow. The listener is allowed both as
+// plain cravv-connect (the MCP server uses that name when PATH finds this
+// binary) and by bin's path.
+func (c *Claude) allowRules(bin string, allowSend bool) []string {
 	var rules []string
 	for _, t := range claudeAllowedTools {
 		rules = append(rules, mcpRule(t))
@@ -39,11 +41,25 @@ func claudeAllowRules(bin string, allowSend bool) []string {
 			rules = append(rules, mcpRule(t))
 		}
 	}
+	if c.windows() {
+		rules = append(rules, windowsListenRules(ServerName)...)
+		// A path without a form is never in a listener command.
+		if prog, ok := shellarg.WindowsProgram(bin); ok {
+			rules = append(rules, windowsListenRules(prog)...)
+		}
+		return rules
+	}
 	rules = append(rules, "Bash("+ServerName+" listen:*)")
-	if q := shellQuote(bin); q != ServerName {
+	if q := shellarg.POSIX(bin); q != ServerName {
 		rules = append(rules, "Bash("+q+" listen:*)")
 	}
 	return rules
+}
+
+// windowsListenRules allow the listener in both tools Claude Code may run
+// it with. The two tools write "and any arguments" differently.
+func windowsListenRules(prog string) []string {
+	return []string{"Bash(" + prog + " listen:*)", "PowerShell(" + prog + " listen *)"}
 }
 
 // allowStatePath is the file that records the allow rules cravv-connect added to

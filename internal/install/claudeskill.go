@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/cookwithcravv/cravv-connect/internal/present"
 )
 
 // skillMarker identifies the /cravv skill file cravv-connect wrote, so
@@ -43,6 +45,9 @@ It prints one line, for example: cravv-connect: 1 new task on link 2 from gpu-bo
 - session_close() stops sharing this chat. kill_switch() stops everything; only the human can resume.
 `
 
+// skill is the /cravv skill as this OS gets it.
+func (c *Claude) skill() string { return present.ForOS(CravvSkill, c.goos()) }
+
 func (c *Claude) skillPath() string {
 	return filepath.Join(c.Home, ".claude", "skills", "cravv", "SKILL.md")
 }
@@ -56,7 +61,7 @@ func (c *Claude) writeSkill() error {
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return writeFileAtomic(path, []byte(CravvSkill), 0o644)
+	return writeFileAtomic(path, []byte(c.skill()), 0o644)
 }
 
 // removeSkill removes our skill file and its folder when that is empty.
