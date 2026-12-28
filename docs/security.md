@@ -744,6 +744,9 @@ fingerprint or PIN), or with the Windows password as the backup.
   takes back while you are asked, only stop prompts for chats. `cravv-connect`
   in a terminal and the web UI can still ask you. The counts survive a restart
   of the daemon, and every prompt's outcome is in the audit log.
+  While a prompt from a chat is open, the terminal and the web UI cannot show
+  theirs. Cancel it, wait a few seconds and try again. If one machine keeps
+  causing prompts, pause it.
 
 ### Approving from a chat
 
