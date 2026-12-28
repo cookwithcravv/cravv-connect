@@ -105,3 +105,25 @@ func TestSetupWithoutAPersonSaysNothingAboutAPIN(t *testing.T) {
 		t.Fatalf("%d %q", code, r.errb.String())
 	}
 }
+
+// Just Enter is no wrong password: the daemon does not count it, so nothing is
+// locked and it is not asked again.
+func TestNoPasswordGivenOnWindows(t *testing.T) {
+	for _, tc := range []struct {
+		typed  []string
+		stderr string
+	}{
+		{[]string{"", "pw"}, "error: No password given.\n"},
+		{[]string{"wrong", "", "pw"}, lastTryText + "error: No password given.\n"},
+	} {
+		fd := newFakeDaemon(t)
+		fd.withHello(hello.ErrUnavailable, nil)
+		fd.reply(ipc.MethodResume, ipc.GateUnlock|ipc.GateAllowWhenKilled, nil)
+		fd.start()
+		r := fd.run(&fakePrompter{passwords: slices.Clone(tc.typed)}, "resume")
+		sent := strings.Count(strings.Join(fd.methods(), " "), ipc.MethodAuthUnlock)
+		if r.code != 1 || r.stderr != tc.stderr || sent != len(tc.typed)-2 {
+			t.Errorf("%q: %d %q, %d passwords sent", tc.typed, r.code, r.stderr, sent)
+		}
+	}
+}

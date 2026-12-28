@@ -80,6 +80,9 @@ func unlockOnWindows(ctx context.Context, env *Env, c Caller) error {
 		if err != nil {
 			return err
 		}
+		if pw == "" { // no wrong password: the daemon would not count it either
+			return &passwordError{auth.ErrEmptyPassword, "No password given."}
+		}
 		err = c.Call(ctx, ipc.MethodAuthUnlock, ipc.UnlockParams{Password: pw}, nil)
 		var refused *ipc.RemoteError
 		switch wrong := errors.Is(err, core.ErrBadPassword); {
