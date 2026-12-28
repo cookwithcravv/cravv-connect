@@ -50,3 +50,17 @@ func TestOsascriptNotifierKeepsTextOutOfArgv(t *testing.T) {
 		t.Fatalf("script %q, want %q", script, want)
 	}
 }
+
+// macOS shows only the title and the text. Windows shows the program's name
+// above them, so there the title says what waits.
+func TestWaitingNotice(t *testing.T) {
+	for goos, want := range map[string][2]string{
+		"darwin":  {"cravv-connect", "cravv-connect: link request 2 from mac"},
+		"linux":   {"cravv-connect", "cravv-connect: link request 2 from mac"},
+		"windows": {"Link request", "link request 2 from mac"},
+	} {
+		if title, text := waitingNotice(goos, "Link request", "link request 2 from mac"); title != want[0] || text != want[1] {
+			t.Errorf("%s: %q, %q", goos, title, text)
+		}
+	}
+}

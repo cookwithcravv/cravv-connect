@@ -18,7 +18,7 @@
 </tr>{{end}}
 </tbody>
 </table></div>
-{{else}}<p class="muted">No managed sessions. A paired device starts one by connecting to new:&lt;label&gt; of an offer below.</p>{{end}}
+{{else}}<p class="muted">No managed sessions.{{if not .NoOffers}} A paired device starts one by connecting to new:&lt;label&gt; of an offer below.{{end}}</p>{{end}}
 </section>
 <section>
 <h2>Offers</h2>

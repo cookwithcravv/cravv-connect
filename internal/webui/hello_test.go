@@ -293,9 +293,12 @@ func TestManagedPageWithoutOffers(t *testing.T) {
 	u.l.o.NoOffers = "managed sessions are not available on Windows yet"
 	page := u.open().get("/managed").body
 	wantContains(t, page, "Managed sessions are not available on Windows yet.")
-	if strings.Contains(page, "/managed/offers/set") {
-		t.Fatal("the offer form is shown")
+	if strings.Contains(page, "/managed/offers/set") || strings.Contains(page, "offer below") {
+		t.Fatalf("the page sends the person to an offer:\n%s", page)
 	}
+	u = newUI(t, fd)
+	wantContains(t, u.open().get("/managed").body, "/managed/offers/set",
+		`<p class="muted">No managed sessions. A paired device starts one by connecting to new:&lt;label&gt; of an offer below.</p>`)
 }
 
 func TestLockedMessageNamesTheRealTime(t *testing.T) {

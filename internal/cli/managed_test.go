@@ -199,3 +199,33 @@ func TestSessionsShowsOffers(t *testing.T) {
 		t.Fatalf("code %d\n%s\nwant\n%s", r.code, r.stdout, want)
 	}
 }
+
+// Offers cannot be made on Windows, so no text there sends a person to them.
+func TestNoManagedSessionsPerSystem(t *testing.T) {
+	const makeOne = "No offers. Make one with: cravv-connect offers set <machine> <label> --folder <dir> --permission tasks-auto\n"
+	const startOne = "No managed sessions. A paired machine starts one by connecting to new:<label> of an offer (see cravv-connect offers).\n"
+	for goos, want := range map[string][2]string{
+		"darwin":  {makeOne, startOne},
+		"linux":   {makeOne, startOne},
+		"windows": {"No offers: managed sessions are not available on Windows yet.\n", "No managed sessions: they are not available on Windows yet.\n"},
+	} {
+		fd := newFakeDaemon(t)
+		fd.goos = goos
+		fd.reply(ipc.MethodOffersList, ipc.GateAllowWhenKilled, ipc.OffersListResult{})
+		fd.reply(ipc.MethodManagedList, ipc.GateAllowWhenKilled, ipc.ManagedListResult{})
+		fd.start()
+		for i, args := range [][]string{{"offers"}, {"offers", "list"}, {"offers", "list", "mac"}, {"session", "list"}} {
+			if r := fd.run(nil, args...); r.code != 0 || r.stdout != want[i/3] || r.stderr != "" {
+				t.Errorf("%s, %v: %d %q %q", goos, args, r.code, r.stdout, r.stderr)
+			}
+		}
+	}
+
+	// There is none to open or to wait for.
+	fd := newFakeDaemon(t)
+	fd.goos = "windows"
+	fd.start()
+	if r := fd.run(nil, "session", "open", "x"); r.code != 1 || r.stdout != "" || r.stderr != "error: managed sessions are not available on Windows yet\n" {
+		t.Errorf("open: %d %q %q", r.code, r.stdout, r.stderr)
+	}
+}

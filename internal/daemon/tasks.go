@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/audit"
@@ -227,7 +228,7 @@ func (s *TaskService) handleCreate(ctx context.Context, peer store.Peer, l store
 	case core.TaskAwaitingApproval:
 		s.sendUpdate(ctx, t, core.TaskUpdateBody{TaskID: t.ID, State: core.TaskAwaitingApproval})
 		if s.d.Desktop != nil {
-			s.d.Desktop.Notify("cravv-connect", fmt.Sprintf("cravv-connect: 1 task awaiting approval from %s", peer.Alias))
+			s.d.Desktop.Notify(waitingNotice(runtime.GOOS, "Task awaiting approval", "1 task awaiting approval from "+peer.Alias))
 		}
 		return Retryable(s.tellHeld(ctx, t, l, env.ID))
 	default:

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -290,7 +291,7 @@ func (s *LinkService) HandleRequest(ctx context.Context, peer store.Peer, env co
 	s.record(audit.EvLinkRequest, peer, l, map[string]any{"direction": "in", "proposed": string(l.Proposed)})
 	s.tell(ctx, l, env.ID, core.KindLinkRequest, LinkNotice{Event: "request", Permission: l.Proposed, Note: l.Note})
 	if s.d.Desktop != nil {
-		s.d.Desktop.Notify("cravv-connect", fmt.Sprintf("cravv-connect: link request %d from %s", l.Num, peer.Alias))
+		s.d.Desktop.Notify(waitingNotice(runtime.GOOS, "Link request", fmt.Sprintf("link request %d from %s", l.Num, peer.Alias)))
 	}
 	return nil
 }

@@ -55,6 +55,10 @@ func listOffers(ctx context.Context, env *Env, machine string) error {
 			return err
 		}
 		if len(r.Offers) == 0 {
+			if err := offersHere(env); err != nil {
+				fmt.Fprintf(env.Stdout, "No offers: %v.\n", err)
+				return nil
+			}
 			fmt.Fprintln(env.Stdout, "No offers. Make one with: cravv-connect offers set <machine> <label> --folder <dir> --permission tasks-auto")
 			return nil
 		}
@@ -137,8 +141,9 @@ func newOffersSetCmd(env *Env) *cobra.Command {
 	return cmd
 }
 
-// offersHere refuses to change offers on Windows, as the daemon does, but
-// before the person is asked anything.
+// offersHere fails on Windows, which cannot host managed sessions yet. The
+// daemon refuses them too; this says so before the person is asked anything or
+// sent somewhere.
 func offersHere(env *Env) error {
 	if env.goos() == "windows" {
 		return daemon.ErrNoManagedSessions

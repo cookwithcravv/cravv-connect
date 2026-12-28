@@ -42,6 +42,10 @@ func newSessionListCmd(env *Env) *cobra.Command {
 				if err := c.Call(ctx, ipc.MethodManagedList, nil, &r); err != nil {
 					return err
 				}
+				if len(r.Sessions) == 0 && env.goos() == "windows" {
+					fmt.Fprintln(env.Stdout, "No managed sessions: they are not available on Windows yet.")
+					return nil
+				}
 				if len(r.Sessions) == 0 {
 					fmt.Fprintln(env.Stdout, "No managed sessions. A paired machine starts one by connecting to new:<label> of an offer (see cravv-connect offers).")
 					return nil
@@ -73,6 +77,9 @@ func newSessionOpenCmd(env *Env) *cobra.Command {
 		Short: "Open a managed session's conversation here (its queue waits until you exit)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := offersHere(env); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			// The connection holds the session's queue: it stays open while
 			// the conversation is open, and closing it resumes the queue.

@@ -50,3 +50,14 @@ func appleScriptString(s string) string {
 	}, s)
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
 }
+
+// waitingNotice is the title and text of a notification that something waits
+// for the person. kind and text are our own words and the person's name for the
+// machine: nothing a peer wrote, and no code. Windows shows our name above
+// every notification, so there it is not said again.
+func waitingNotice(goos, kind, text string) (title, body string) {
+	if goos == "windows" {
+		return kind, text
+	}
+	return "cravv-connect", "cravv-connect: " + text
+}

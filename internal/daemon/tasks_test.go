@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -120,7 +121,8 @@ func TestInboundTaskByPermission(t *testing.T) {
 				t.Fatalf("inbox entry = %+v", items[0])
 			}
 			d := e.desktop.all()
-			if c.desktop != (len(d) == 1) || c.desktop && d[0] != "cravv-connect: 1 task awaiting approval from gpu-box" {
+			_, notice := waitingNotice(runtime.GOOS, "", "1 task awaiting approval from gpu-box")
+			if c.desktop != (len(d) == 1) || c.desktop && d[0] != notice {
 				t.Fatalf("desktop = %v", d)
 			}
 			ev := e.audit.ofType(audit.EvTaskIn)

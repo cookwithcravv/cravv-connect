@@ -191,8 +191,9 @@ Cancel the Windows Hello prompt to get here, or use a PC without it.
 - [ ] `cravv-connect ui` opens your browser.
 - [ ] On the Status page, turn on the kill switch, then resume with Windows
       Hello: the page and the prompt show the same number.
-- [ ] A link request from `mac` shows a notification. It names the machine and
-      has no code and no text from the other side.
+- [ ] A link request from `mac` shows a notification with the title "Link
+      request". It names the machine and has no code and no text from the other
+      side.
 - [ ] On the Managed page, and with `cravv-connect offers set`, making an offer
       is refused as not available on Windows yet.
 - [ ] If `mac` or a Linux machine offers a managed session, a chat on the PC
