@@ -16,7 +16,9 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -102,7 +104,7 @@ type pc struct {
 func newPC(t *testing.T, shell string, r *fakeRelease) *pc {
 	t.Helper()
 	// A user name can have spaces, an apostrophe and non-ASCII letters.
-	local := filepath.Join(t.TempDir(), "Zo\u00eb O'Neil", "AppData", "Local")
+	local := filepath.Join(longPath(t, t.TempDir()), "Zo\u00eb O'Neil", "AppData", "Local")
 	if err := os.MkdirAll(local, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +128,30 @@ func newPC(t *testing.T, shell string, r *fakeRelease) *pc {
 	return p
 }
 
+// longPath resolves 8.3 names: %TEMP% has one on GitHub's runners.
+func longPath(t *testing.T, path string) string {
+	t.Helper()
+	return convertPath(t, path, windows.GetLongPathName)
+}
+
+func shortPath(t *testing.T, path string) string {
+	t.Helper()
+	return convertPath(t, path, windows.GetShortPathName)
+}
+
+func convertPath(t *testing.T, path string, convert func(path, buf *uint16, buflen uint32) (uint32, error)) string {
+	t.Helper()
+	from, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	if _, err := convert(from, &buf[0], uint32(len(buf))); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return windows.UTF16ToString(buf)
+}
+
 type psResult struct {
 	code           int
 	stdout, stderr string
@@ -135,14 +161,16 @@ type psResult struct {
 // the line after it shows that the session goes on, with its own settings.
 const piped = `$before = [Net.ServicePointManager]::SecurityProtocol
 $failed = $false
+$global:LASTEXITCODE = 7
 try { irm $env:TEST_SCRIPT | iex } catch { [Console]::Error.WriteLine($_.Exception.Message); $failed = $true }
-Write-Host "session goes on: $ErrorActionPreference $($before -eq [Net.ServicePointManager]::SecurityProtocol) $(Test-Path function:Get-Url)"
-if ($failed) { exit 1 }`
+Write-Host "session goes on: $ErrorActionPreference $($before -eq [Net.ServicePointManager]::SecurityProtocol) $(Test-Path function:Get-Url) $global:LASTEXITCODE"
+if ($failed) { exit 1 }
+exit 0`
 
 func (p *pc) install(env ...string) psResult {
 	p.t.Helper()
 	res := p.powershell([]string{"-Command", piped}, env...)
-	if !strings.Contains(res.stdout, "session goes on: Continue True False") {
+	if !strings.Contains(res.stdout, "session goes on: Continue True False 7") {
 		p.t.Errorf("the script closed or changed the session:\n%s\n%s", res.stdout, res.stderr)
 	}
 	return res
@@ -261,9 +289,9 @@ func (p *pc) calls() []string {
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
 
-func (p *pc) setDaemon(file string) {
+func (p *pc) setDaemon(file, content string) {
 	p.t.Helper()
-	if err := os.WriteFile(filepath.Join(p.daemon, file), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(p.daemon, file), []byte(content), 0o600); err != nil {
 		p.t.Fatal(err)
 	}
 }
@@ -356,6 +384,9 @@ func TestInstallPs1ChecksTheDownload(t *testing.T) {
 		}
 		wantText(t, res.stderr, "install.ps1: the archive has no cravv-connect-background.exe")
 		p.wantNothing()
+		if _, err := os.Stat(p.dir); err == nil {
+			t.Error("left an empty install folder")
+		}
 	})
 }
 
@@ -439,6 +470,31 @@ func TestInstallPs1Path(t *testing.T) {
 	})
 }
 
+// A short (8.3) name of the folder is the same folder, in LOCALAPPDATA and in
+// PATH.
+func TestInstallPs1ShortNames(t *testing.T) {
+	r := newFakeRelease(t, "v1.2.3", "v1.2.3")
+	eachPowerShell(t, func(t *testing.T, shell string) {
+		p := newPC(t, shell, r)
+		short := shortPath(t, p.localAppData)
+		if short == p.localAppData {
+			t.Skip("this drive has no short names")
+		}
+		for _, local := range []string{short, p.localAppData, short} {
+			p.mustInstall("LOCALAPPDATA=" + local)
+			if v, _ := p.path(); v != p.dir {
+				t.Fatalf("LOCALAPPDATA %q: PATH is %q, want %q", local, v, p.dir)
+			}
+		}
+		entry := shortPath(t, p.dir)
+		p.setPath(func(k registry.Key) error { return k.SetStringValue("Path", entry) })
+		p.mustInstall()
+		if v, _ := p.path(); v != entry {
+			t.Fatalf("PATH is %q, want %q", v, entry)
+		}
+	})
+}
+
 // An update works while cravv-connect.exe runs (Windows locks its file), and
 // the old file is gone after the next update.
 func TestInstallPs1UpdateWhileRunning(t *testing.T) {
@@ -460,6 +516,8 @@ func TestInstallPs1UpdateWhileRunning(t *testing.T) {
 
 		if res := p.mustInstall(); strings.Contains(res.stdout, "Next, on the first machine") {
 			t.Errorf("an update says how to set up:\n%s", res.stdout)
+		} else {
+			wantText(t, res.stdout, "Claude Code chats that are open keep the old version until you restart them.")
 		}
 		old := slices.DeleteFunc(p.files(), func(n string) bool { return slices.Contains(windowsPrograms, n) })
 		if len(old) != 1 || !strings.HasPrefix(old[0], "cravv-connect.exe.") || !strings.HasSuffix(old[0], ".old") {
@@ -495,20 +553,118 @@ func TestInstallPs1RestartsTheDaemon(t *testing.T) {
 		}
 		p.mustInstall("CRAVV_VERSION=v1.0.0")
 		p.calls()
-		p.setDaemon("running")
+		p.setDaemon("running", "")
 		p.mustInstall()
 		if got, want := p.calls(), []string{"v1.0.0 daemon status", "v1.0.0 daemon stop", "v1.2.3 daemon start"}; !slices.Equal(got, want) {
 			t.Fatalf("asked %q, want %q", got, want)
 		}
 
 		// A daemon that will not stop: nothing is replaced.
-		p.setDaemon("stuck")
+		p.setDaemon("stuck", "")
 		res := p.install("CRAVV_VERSION=v1.0.0")
 		if res.code == 0 {
 			t.Error("replaced the programs of a daemon that did not stop")
 		}
 		wantText(t, res.stderr, "install.ps1: the daemon did not stop, so nothing was replaced", "daemon did not stop within 10s")
 		p.wantPrograms("v1.2.3")
+		// It may have stopped after all, so it is started if it is not there.
+		if got, want := p.calls(), []string{"v1.2.3 daemon status", "v1.2.3 daemon stop", "v1.2.3 daemon start"}; !slices.Equal(got, want) {
+			t.Fatalf("asked %q, want %q", got, want)
+		}
+	})
+}
+
+// A failed `daemon status` does not mean that no daemon runs: stop tells.
+func TestInstallPs1UnknownDaemonStatus(t *testing.T) {
+	r := newFakeRelease(t, "v1.2.3", "v1.2.3", "v1.0.0")
+	const hint = "Could not tell whether the daemon runs"
+	eachPowerShell(t, func(t *testing.T, shell string) {
+		for _, c := range []struct {
+			name  string
+			state []string
+			want  []string
+			hint  bool
+		}{
+			{"running", []string{"mute", "running"}, []string{"v1.0.0 daemon status", "v1.0.0 daemon stop", "v1.2.3 daemon start"}, false},
+			{"not running", []string{"mute"}, []string{"v1.0.0 daemon status", "v1.0.0 daemon stop"}, false},
+			{"stop fails too", []string{"mute", "running", "stuck"}, []string{"v1.0.0 daemon status", "v1.0.0 daemon stop"}, true},
+		} {
+			p := newPC(t, shell, r)
+			p.mustInstall("CRAVV_VERSION=v1.0.0")
+			for _, file := range c.state {
+				p.setDaemon(file, "")
+			}
+			res := p.mustInstall()
+			if got := p.calls(); !slices.Equal(got, c.want) {
+				t.Errorf("%s: asked %q, want %q", c.name, got, c.want)
+			}
+			if strings.Contains(res.stdout, hint) != c.hint {
+				t.Errorf("%s: hint wanted: %v\n%s", c.name, c.hint, res.stdout)
+			}
+			p.wantPrograms("v1.2.3")
+		}
+	})
+}
+
+// Staged files can disappear before they are moved in (antivirus). The
+// previous programs stay, whether none or some were already replaced.
+func TestInstallPs1StagedFilesVanish(t *testing.T) {
+	r := newFakeRelease(t, "v1.2.3", "v1.2.3", "v1.0.0")
+	eachPowerShell(t, func(t *testing.T, shell string) {
+		for _, pattern := range []string{"*.new", "cravv-connect-background.exe.*.new", "cravv-relay.exe.*.new"} {
+			p := newPC(t, shell, r)
+			p.mustInstall("CRAVV_VERSION=v1.0.0")
+			p.setDaemon("running", "")
+			p.setDaemon("vanish", pattern)
+			res := p.install()
+			if res.code == 0 {
+				t.Errorf("%s: reported success", pattern)
+			}
+			wantText(t, res.stderr, "install.ps1: cannot replace the programs in ")
+			p.wantPrograms("v1.0.0")
+		}
+	})
+}
+
+// A second installer stops before it touches anything, and the first one
+// finishes.
+func TestInstallPs1TwoAtOnce(t *testing.T) {
+	r := newFakeRelease(t, "v1.2.3", "v1.2.3", "v1.0.0")
+	eachPowerShell(t, func(t *testing.T, shell string) {
+		p := newPC(t, shell, r)
+		p.mustInstall("CRAVV_VERSION=v1.0.0")
+		p.setDaemon("running", "")
+		p.setDaemon("pause", "")
+		p.calls()
+		resume := func() { os.Remove(filepath.Join(p.daemon, "pause")) }
+		first := make(chan psResult, 1)
+		go func() { first <- p.powershell([]string{"-Command", piped}) }()
+		defer resume()
+		for deadline := time.Now().Add(time.Minute); ; time.Sleep(50 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(p.daemon, "paused")); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the first installer did not get to stopping the daemon")
+			}
+		}
+		before := p.files()
+		second := p.install("CRAVV_VERSION=v1.0.0")
+		if second.code == 0 {
+			t.Error("two installers ran at once")
+		}
+		wantText(t, second.stderr, "install.ps1: cannot lock ", "Is another install running?")
+		if got := p.files(); !slices.Equal(got, before) {
+			t.Errorf("the second installer changed the folder from %q to %q", before, got)
+		}
+		resume()
+		if res := <-first; res.code != 0 {
+			t.Fatalf("first: code %d\n%s\n%s", res.code, res.stdout, res.stderr)
+		}
+		p.wantPrograms("v1.2.3")
+		if got, want := p.calls(), []string{"v1.0.0 daemon status", "v1.0.0 daemon stop", "v1.2.3 daemon start"}; !slices.Equal(got, want) {
+			t.Fatalf("asked %q, want %q", got, want)
+		}
 	})
 }
 
@@ -519,7 +675,7 @@ func TestInstallPs1PutsBackAfterAFailure(t *testing.T) {
 	eachPowerShell(t, func(t *testing.T, shell string) {
 		p := newPC(t, shell, r)
 		p.mustInstall("CRAVV_VERSION=v1.0.0")
-		p.setDaemon("running")
+		p.setDaemon("running", "")
 		p.calls()
 		// Open without FILE_SHARE_DELETE, so it cannot even be renamed. It is
 		// the last of the three.

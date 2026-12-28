@@ -55,7 +55,12 @@ func TestReleaseWorkflowShape(t *testing.T) {
 		`name="cravv-connect_${version}_${GOOS}_${GOARCH}"`,
 		`version="${TAG#v}"`,
 		`tar -C dist -czf "dist/$name.tar.gz" "$name"`,
-		`Compress-Archive -Path "dist/$env:name" -DestinationPath "dist/$env:name.zip"`,
+		// The zip is made by PowerShell, then checked for the exact entries
+		// install.ps1 takes from it.
+		"        shell: pwsh\n",
+		`Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"`,
+		`foreach ($program in 'cravv-connect.exe', 'cravv-connect-background.exe', 'cravv-relay.exe') {`,
+		`if (@($entries -ceq "$name/$program").Count -ne 1) { throw "$name.zip has no entry $name/$program" }`,
 		"          path: |\n            dist/*.tar.gz\n            dist/*.zip\n",
 		`test "$(ls *.tar.gz *.zip | wc -l)" -eq 6`,
 		`sha256sum *.tar.gz *.zip > SHA256SUMS`,

@@ -8,9 +8,15 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 var tag string // stamped by the tests
+
+func exists(file string) bool {
+	_, err := os.Stat(file)
+	return err == nil
+}
 
 func main() {
 	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
@@ -29,10 +35,12 @@ func main() {
 		}
 		fmt.Fprintln(log, tag, args)
 		log.Close()
-		_, err = os.Stat(running)
-		up := err == nil
+		up := exists(running)
 		fmt.Fprintln(os.Stderr, "a note on stderr is not an error")
 		switch {
+		case args == "daemon status" && exists(filepath.Join(state, "mute")):
+			fmt.Fprintln(os.Stderr, "error: timeout")
+			os.Exit(1)
 		case args == "daemon status" && up:
 			fmt.Println("Daemon is running (relay offline).")
 		case args == "daemon status":
@@ -41,9 +49,28 @@ func main() {
 			os.WriteFile(running, nil, 0o600)
 			fmt.Println("Daemon started.")
 		default:
-			if _, err := os.Stat(filepath.Join(state, "stuck")); err == nil {
+			// What goes wrong while an installer waits for the stop: another
+			// installer comes along, or staged files disappear.
+			for end := time.Now().Add(time.Minute); exists(filepath.Join(state, "pause")) && time.Now().Before(end); {
+				os.WriteFile(filepath.Join(state, "paused"), nil, 0o600)
+				time.Sleep(20 * time.Millisecond)
+			}
+			if pattern, err := os.ReadFile(filepath.Join(state, "vanish")); err == nil {
+				exe, _ := os.Executable()
+				files, _ := os.ReadDir(filepath.Dir(exe))
+				for _, f := range files {
+					if ok, _ := filepath.Match(string(pattern), f.Name()); ok {
+						os.Remove(filepath.Join(filepath.Dir(exe), f.Name()))
+					}
+				}
+			}
+			if exists(filepath.Join(state, "stuck")) {
 				fmt.Fprintln(os.Stderr, "error: daemon did not stop within 10s")
 				os.Exit(1)
+			}
+			if !up {
+				fmt.Println("Daemon is not running.")
+				return
 			}
 			os.Remove(running)
 			fmt.Println("Daemon stopped.")

@@ -91,12 +91,26 @@ jobs:
             echo "cravv-connect needs glibc $need"
             test "$(printf '%s\n' "$need" 2.35 | sort -V | tail -n 1)" = 2.35
           fi
-          if [ "$GOOS" = windows ]; then
-            export name
-            pwsh -NoProfile -Command '$ErrorActionPreference = "Stop"; Compress-Archive -Path "dist/$env:name" -DestinationPath "dist/$env:name.zip"'
-          else
+          if [ "$GOOS" != windows ]; then
             tar -C dist -czf "dist/$name.tar.gz" "$name"
           fi
+      - name: Zip the Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          GOARCH: ${{ matrix.goarch }}
+        # install.ps1 takes its programs from these exact entries.
+        run: |
+          $name = "cravv-connect_$($env:TAG.Substring(1))_windows_$env:GOARCH"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          $zip = [IO.Compression.ZipFile]::OpenRead("$PWD/dist/$name.zip")
+          $entries = $zip.Entries.FullName
+          $zip.Dispose()
+          $entries
+          foreach ($program in 'cravv-connect.exe', 'cravv-connect-background.exe', 'cravv-relay.exe') {
+            if (@($entries -ceq "$name/$program").Count -ne 1) { throw "$name.zip has no entry $name/$program" }
+          }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cravv-connect-${{ matrix.goos }}-${{ matrix.goarch }}

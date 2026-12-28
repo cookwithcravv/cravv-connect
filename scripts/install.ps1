@@ -81,13 +81,36 @@
     }
 
     # Runs `<exe> daemon <verb>` and returns its exit code and output. What a
-    # program writes to stderr must not count as an error of this script.
+    # program writes to stderr must not count as an error of this script, and
+    # the session's last exit code stays what it was.
     function Invoke-Daemon([string]$exe, [string]$verb) {
         $ErrorActionPreference = 'Continue'
         $PSNativeCommandUseErrorActionPreference = $false
-        $global:LASTEXITCODE = 0
-        $lines = @(& $exe daemon $verb 2>&1 | ForEach-Object { "$_" })
-        return New-Object PSObject -Property @{ Code = $global:LASTEXITCODE; Text = ($lines -join "`n") }
+        $before = Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction SilentlyContinue
+        try {
+            $global:LASTEXITCODE = 0
+            $lines = @(& $exe daemon $verb 2>&1 | ForEach-Object { "$_" })
+            return New-Object PSObject -Property @{ Code = $global:LASTEXITCODE; Text = ($lines -join "`n") }
+        } finally {
+            $global:LASTEXITCODE = $before
+        }
+    }
+
+    # Returns $path with short (8.3) names such as RUNNER~1 written out, so one
+    # folder has one spelling. Only 5.1's own functions do that, so both
+    # PowerShells ask Windows. A path that does not exist is returned as it is.
+    function Get-LongPath([string]$path) {
+        if (-not $path.Contains('~')) { return $path }
+        try {
+            $kernel32 = Add-Type -PassThru -Namespace CravvConnectInstall -Name Kernel32 -MemberDefinition @'
+[DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+public static extern uint GetLongPathNameW(string path, System.Text.StringBuilder buffer, uint size);
+'@
+            $buffer = New-Object Text.StringBuilder 32767
+            $length = $kernel32::GetLongPathNameW($path, $buffer, 32767)
+            if ($length -gt 0 -and $length -lt 32767) { return $buffer.ToString() }
+        } catch { }
+        return $path
     }
 
     # Adds $dir to the Path value of $keyName under HKEY_CURRENT_USER, once.
@@ -105,7 +128,8 @@
                 $path = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
             }
             foreach ($entry in $path.Split(';')) {
-                if ([Environment]::ExpandEnvironmentVariables($entry.Trim().Trim('"')).TrimEnd('\') -eq $dir) { return $false }
+                $entry = [Environment]::ExpandEnvironmentVariables($entry.Trim().Trim('"')).TrimEnd('\')
+                if ((Get-LongPath $entry) -eq $dir) { return $false }
             }
             if ($path -and -not $path.EndsWith(';')) { $path += ';' }
             $key.SetValue('Path', $path + $dir, $type)
@@ -131,7 +155,7 @@
 
     # ; " and % have a meaning in PATH.
     if ("$env:LOCALAPPDATA" -notmatch '\A[A-Za-z]:\\[^;"%]+\z') { Die "LOCALAPPDATA is not a usable folder: $env:LOCALAPPDATA" }
-    $dir = [IO.Path]::GetFullPath([IO.Path]::Combine($env:LOCALAPPDATA, 'Programs\cravv-connect'))
+    $dir = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-LongPath $env:LOCALAPPDATA), 'Programs\cravv-connect'))
 
     $pathKey = 'Environment'
     if ($env:CRAVV_TEST_PATH_KEY) {
@@ -184,13 +208,23 @@
 
     $programs = 'cravv-connect.exe', 'cravv-connect-background.exe', 'cravv-relay.exe'
     $main = [IO.Path]::Combine($dir, 'cravv-connect.exe')
-    $upgrade = [IO.File]::Exists($main)
     $id = [Guid]::NewGuid().ToString('N')
     $wasRunning = $false
+    $statusUnknown = $false
     $swapping = $false
+    $placed = @()
     $installed = $false
+    $newDir = -not [IO.Directory]::Exists($dir)
     [void][IO.Directory]::CreateDirectory($dir)
+    # One installer at a time: another one would remove this one's files. The
+    # lock goes away with this process, however it ends.
     try {
+        $lock = New-Object IO.FileStream([IO.Path]::Combine($dir, 'install.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+    } catch {
+        Die "cannot lock ${dir}. Is another install running? ($($_.Exception.GetBaseException().Message))"
+    }
+    try {
+        $upgrade = [IO.File]::Exists($main)
         # Only the three programs are taken from the archive, by their exact
         # names, so no path in it can point elsewhere. They are written next to
         # their final place, and nothing is replaced until all three are there.
@@ -205,13 +239,27 @@
         }
 
         if ($upgrade) {
-            # A program that cannot even say its status runs no daemon.
-            try { $wasRunning = (Invoke-Daemon $main 'status').Text -match '(?m)^Daemon is running' } catch { $wasRunning = $false }
+            try {
+                $status = Invoke-Daemon $main 'status'
+                $wasRunning = $status.Code -eq 0 -and $status.Text -match '(?m)^Daemon is running'
+                $statusUnknown = -not $wasRunning -and ($status.Code -ne 0 -or $status.Text -notmatch '(?m)^Daemon is not running')
+            } catch {
+                $statusUnknown = $true
+            }
         }
         if ($wasRunning) {
             Say 'Stopping the daemon...'
             $stop = Invoke-Daemon $main 'stop'
             if ($stop.Code -ne 0) { Die "the daemon did not stop, so nothing was replaced: $($stop.Text)" }
+        } elseif ($statusUnknown) {
+            # A failed status is no proof that no daemon runs: stop tells. If
+            # that fails too, the update goes on, since it may be the repair,
+            # and the person is told below.
+            try {
+                $stop = Invoke-Daemon $main 'stop'
+                $wasRunning = $stop.Code -eq 0 -and $stop.Text -match '(?m)^Daemon stopped'
+                $statusUnknown = $stop.Code -ne 0
+            } catch { }
         }
 
         # Windows locks a running program but lets it be renamed: the old file
@@ -222,18 +270,20 @@
                 $target = [IO.Path]::Combine($dir, $program)
                 if ([IO.File]::Exists($target)) { [IO.File]::Move($target, "$target.$id.old") }
                 [IO.File]::Move("$target.$id.new", $target)
+                $placed += $program
             }
         } catch {
             Die "cannot replace the programs in $dir, so the previous ones were kept: $($_.Exception.GetBaseException().Message)"
         }
         $installed = $true
     } finally {
-        # Also reached on Ctrl+C. What was swapped is read from the files.
+        # Also reached on Ctrl+C. Only what this run moved is moved back: a
+        # program it did not put in place is never touched.
         if ($swapping -and -not $installed) {
             foreach ($program in $programs) {
                 $target = [IO.Path]::Combine($dir, $program)
                 try {
-                    if ([IO.File]::Exists($target) -and -not [IO.File]::Exists("$target.$id.new")) { [IO.File]::Move($target, "$target.$id.new") }
+                    if ($placed -contains $program) { [IO.File]::Move($target, "$target.$id.new") }
                     if ([IO.File]::Exists("$target.$id.old")) { [IO.File]::Move("$target.$id.old", $target) }
                 } catch {
                     Write-Warning "Could not put back ${target}: $($_.Exception.GetBaseException().Message)"
@@ -259,6 +309,9 @@
             }
             if ($problem) { Write-Warning "The daemon did not start again. Run: cravv-connect daemon start`n$problem" }
         }
+        $lock.Dispose()
+        # Fails, as it should, when the folder is not empty.
+        if ($newDir -and -not $installed) { try { [IO.Directory]::Delete($dir) } catch { } }
     }
 
     Say "Installed cravv-connect $tag and cravv-relay to $dir."
@@ -276,7 +329,15 @@
     } catch {
         Write-Warning "Could not add $dir to your PATH: $($_.Exception.GetBaseException().Message). Add it yourself under Settings, `"Edit environment variables for your account`"."
     }
-    if (-not $upgrade) {
+    if ($statusUnknown) {
+        Say ''
+        Say 'Could not tell whether the daemon runs. To be sure it uses the new version:'
+        Say '  cravv-connect daemon stop; cravv-connect daemon start'
+    }
+    if ($upgrade) {
+        Say ''
+        Say 'Claude Code chats that are open keep the old version until you restart them.'
+    } else {
         Say ''
         Say 'Next, on the first machine:  cravv-connect setup'
         Say 'On every other machine:      cravv-connect setup --join <code>'
