@@ -259,7 +259,7 @@ var ErrAliasInUse = errors.New("another machine has this name already: pick anot
 // CheckAlias fails when Finalize cannot use alias for the machine id: it is
 // not one as it stands, it is reserved, or another machine has it.
 func (s *PairingService) CheckAlias(ctx context.Context, alias string, id core.MachineID) error {
-	if err := s.checkName(alias); err != nil {
+	if err := CheckAliasName(alias); err != nil {
 		return err
 	}
 	p, err := s.peers.GetPeerByAlias(ctx, alias)
@@ -274,7 +274,9 @@ func (s *PairingService) CheckAlias(ctx context.Context, alias string, id core.M
 	return nil
 }
 
-func (s *PairingService) checkName(alias string) error {
+// CheckAliasName fails when no machine can have alias: it is not a name as it
+// stands, or it is reserved.
+func CheckAliasName(alias string) error {
 	if alias == "" || SanitizeAlias(alias) != alias {
 		return ErrBadAlias
 	}

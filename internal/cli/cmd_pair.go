@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
+	"github.com/cookwithcravv/cravv-connect/internal/daemon"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/spf13/cobra"
 )
@@ -88,9 +90,17 @@ func pairNow(ctx context.Context, env *Env, c Caller, qr bool) error {
 func finalizePeer(ctx context.Context, env *Env, c Caller, p ipc.PendingPeerResult) error {
 	w := env.Stdout
 	fmt.Fprintf(w, "Connected to machine %s.\n", terminalSafe(shortID(string(p.MachineID))))
-	alias, err := env.Prompt.Line("Local name for this peer", suggestAlias(p.SuggestedName))
-	if err != nil {
-		return err
+	var alias string
+	for {
+		var err error
+		if alias, err = env.Prompt.Line("Local name for this peer", suggestAlias(p.SuggestedName)); err != nil {
+			return err
+		}
+		why := aliasProblem(ctx, env, c, alias, p.MachineID)
+		if why == "" {
+			break
+		}
+		fmt.Fprintln(env.Stderr, why)
 	}
 	var res ipc.PairFinalizeResult
 	if err := gated(ctx, env, c, ipc.MethodPairFinalize, ipc.PairFinalizeParams{PendingID: p.PendingID, Alias: alias}, &res); err != nil {
@@ -99,4 +109,29 @@ func finalizePeer(ctx context.Context, env *Env, c Caller, p ipc.PendingPeerResu
 	fmt.Fprintf(w, "Paired with %s. Its sessions can now ask to link with yours; you decide each link.\n", terminalSafe(res.Alias))
 	fmt.Fprintf(w, "Machine ID: %s\n", terminalSafe(string(p.MachineID)))
 	return nil
+}
+
+// aliasProblem says why machineID cannot be called alias here, or "". Only
+// Windows asks: there the daemon refuses such a name before it shows a prompt,
+// which would end the command and waste the join code. The daemon decides in
+// any case, so it does not matter here if the list of peers cannot be read.
+func aliasProblem(ctx context.Context, env *Env, c Caller, alias, machineID string) string {
+	if env.goos() != "windows" {
+		return ""
+	}
+	if err := daemon.CheckAliasName(alias); errors.Is(err, daemon.ErrReservedAlias) {
+		return fmt.Sprintf("%q means this PC. Pick another name.", alias)
+	} else if err != nil {
+		return "A name has 1 to 24 characters of a-z, 0-9 and -, with a letter or digit on both sides of every -. Pick another name."
+	}
+	var r ipc.PeerListResult
+	if err := c.Call(ctx, ipc.MethodPeerList, nil, &r); err != nil {
+		return ""
+	}
+	for _, p := range r.Peers {
+		if p.Alias == alias && p.MachineID != machineID {
+			return fmt.Sprintf("Another machine is called %q already. Pick another name.", alias)
+		}
+	}
+	return ""
 }
