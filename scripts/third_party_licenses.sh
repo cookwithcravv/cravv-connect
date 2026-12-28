@@ -5,7 +5,8 @@
 # THIRD_PARTY_LICENSES.
 # Usage (from the repo root): scripts/third_party_licenses.sh > THIRD_PARTY_LICENSES
 set -eu
-export LC_ALL=C # one sort order on every machine
+export LC_ALL=C      # one sort order on every machine
+export CGO_ENABLED=1 # else the PAM module is not listed
 
 mods="$(
   for os in darwin linux windows; do

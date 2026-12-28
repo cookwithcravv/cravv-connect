@@ -1,5 +1,3 @@
-//go:build unix
-
 package scripts
 
 import (
@@ -10,8 +8,7 @@ import (
 
 // THIRD_PARTY_LICENSES, shipped in every release archive, must list every
 // module linked into the binaries: regenerate it after changing go.mod with
-// scripts/third_party_licenses.sh > THIRD_PARTY_LICENSES. The list includes the
-// Windows modules, but the shell script is for maintainers on macOS and Linux.
+// scripts/third_party_licenses.sh > THIRD_PARTY_LICENSES.
 func TestThirdPartyLicensesUpToDate(t *testing.T) {
 	if testing.Short() {
 		t.Skip("lists the module graph")
