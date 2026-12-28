@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
@@ -31,7 +31,7 @@ func newHarness(t *testing.T) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	h := &harness{w: newWorld(), clock: core.NewFakeClock(time.Unix(1_700_000_000, 0)), sock: filepath.Join(dir, "d.sock")}
+	h := &harness{w: newWorld(), clock: core.NewFakeClock(time.Unix(1_700_000_000, 0)), sock: config.SocketPath(dir)}
 	h.w.peers["gpu-box"] = store.Peer{MachineID: gpuID, Alias: "gpu-box"}
 	srv := NewServer(h.w.ports(), h.clock, nil)
 	ln, err := ipc.Listen(h.sock)

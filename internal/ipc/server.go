@@ -28,7 +28,7 @@ type Options struct {
 	CheckShared func(cs *ConnState) error
 	Logger      *slog.Logger
 	// PeerPID returns the PID of the process at the other end of conn.
-	// nil reads the unix socket's peer credentials; tests set it.
+	// nil asks the system about the socket or named pipe; tests set it.
 	PeerPID func(conn net.Conn) (int, error)
 }
 
@@ -64,14 +64,13 @@ func NewServer(opts Options) *Server {
 // token (session.run_bind); every other method is refused until it binds.
 // This is defense in depth: the run's own MCP server binds, and a shell
 // run's commands cannot use the daemon's human methods. pid is -1 when the
-// peer PID of a unix socket could not be read.
+// peer PID could not be read.
 func (s *Server) SetRunPeer(f func(pid int) bool) {
 	s.runPeer.Store(&f)
 }
 
 // classify marks cs when the peer of conn is inside a managed run.
-// Connections that are not unix sockets (in-process pipes) have no peer
-// process and are never marked, unless a test sets Options.PeerPID.
+// In-process connections (net.Pipe) have no peer process and are never marked, unless a test sets Options.PeerPID.
 func (s *Server) classify(conn net.Conn, cs *ConnState) {
 	f := s.runPeer.Load()
 	if f == nil {
@@ -82,7 +81,7 @@ func (s *Server) classify(conn net.Conn, cs *ConnState) {
 		lookup = peerPID
 	}
 	pid, err := lookup(conn)
-	if errors.Is(err, errNotUnix) {
+	if errors.Is(err, errNoPeerProcess) {
 		return
 	}
 	if err != nil {
@@ -117,8 +116,8 @@ func (s *Server) Methods() map[string]Gate {
 
 // Serve accepts connections until ctx is cancelled or ln fails. It closes ln
 // and waits for every connection to finish before returning. A connection
-// from a process of another user (by the socket's peer credentials) is
-// closed at once.
+// from a process of another user (by the socket's peer credentials, or on
+// Windows the pipe's client process) is closed at once.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { ln.Close() })
 	defer stop()

@@ -144,7 +144,7 @@ func d2Options(dir string, relay RelayFactory) Options {
 	return Options{
 		Paths: config.Paths{
 			Home: dir, Config: filepath.Join(dir, "config.toml"), DB: filepath.Join(dir, "store.db"),
-			Audit: filepath.Join(dir, "audit.log"), Socket: filepath.Join(dir, "daemon.sock"),
+			Audit: filepath.Join(dir, "audit.log"), Socket: config.SocketPath(dir),
 			Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 		},
 		Config:           config.Config{RelayURL: "https://relay.test", DeviceName: "test-mac"},

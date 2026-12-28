@@ -262,14 +262,17 @@ func stopDaemonReport(ctx context.Context, env *Env) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	// Read now: the daemon removes its pid file before its process ends.
+	pid, hasPID := readPID(paths.PIDFile())
+	// exited waits for the process too, not only for its socket, so a start
+	// right after never races the old daemon, and Windows lets go of its files.
+	exited := func() bool { return !hasPID || processGone(pid) }
 	if env.Service != nil && env.Service.Installed() {
 		if err := env.Service.Stop(ctx); err != nil {
 			return false, err
 		}
 		if !daemonUp(ctx, env) {
-			// The socket is gone; wait for the process too, so a start right
-			// after never races the old daemon.
-			return true, waitGone(ctx, func() bool { return pidGone(paths.PIDFile()) })
+			return true, waitGone(ctx, exited)
 		}
 	}
 	// Only a daemon that answers on the socket is stopped: a pid file
@@ -288,10 +291,7 @@ func stopDaemonReport(ctx context.Context, env *Env) (bool, error) {
 	c.Close()
 	switch {
 	case err == nil || errors.Is(err, ipc.ErrClosed):
-		if err := waitGone(ctx, func() bool {
-			_, err := os.Stat(paths.Socket)
-			return errors.Is(err, os.ErrNotExist)
-		}); err != nil {
+		if err := waitGone(ctx, func() bool { return !ipc.Reachable(paths.Socket) && exited() }); err != nil {
 			return false, err
 		}
 	case ipc.IsKind(err, ipc.KindBadRequest):
@@ -321,18 +321,15 @@ func waitGone(ctx context.Context, gone func() bool) error {
 	return nil
 }
 
-// pidGone reports whether the process named in pid file pf has exited (a
-// missing or unreadable file counts as gone).
-func pidGone(pf string) bool {
+// readPID returns the process named in pid file pf; ok is false when the
+// file is missing or unreadable.
+func readPID(pf string) (pid int, ok bool) {
 	b, err := os.ReadFile(pf)
 	if err != nil {
-		return true
+		return 0, false
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 0 {
-		return true
-	}
-	return processGone(pid)
+	pid, err = strconv.Atoi(strings.TrimSpace(string(b)))
+	return pid, err == nil && pid > 0
 }
 
 // stopByPID asks the process named in pf to exit and waits until it has.

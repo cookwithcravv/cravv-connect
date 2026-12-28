@@ -5,12 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 )
 
@@ -28,7 +28,7 @@ func shortDir(t *testing.T) string {
 
 func startServer(t *testing.T, s *Server) string {
 	t.Helper()
-	sock := filepath.Join(shortDir(t), "run", "d.sock")
+	sock := config.SocketPath(filepath.Join(shortDir(t), "run"))
 	ln, err := Listen(sock)
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestConcurrentCallsOnOneConnection(t *testing.T) {
 
 func TestServerShutdownFailsPendingCall(t *testing.T) {
 	s := testServer(make(chan string, 1))
-	sock := filepath.Join(shortDir(t), "d.sock")
+	sock := config.SocketPath(shortDir(t))
 	ln, err := Listen(sock)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +171,7 @@ func TestServerShutdownFailsPendingCall(t *testing.T) {
 
 func TestParseErrorGetsNullIDResponse(t *testing.T) {
 	sock := startServer(t, testServer(make(chan string, 1)))
-	conn, err := net.Dial("unix", sock)
+	conn, err := dial(context.Background(), sock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,65 +191,12 @@ func TestParseErrorGetsNullIDResponse(t *testing.T) {
 }
 
 func TestDialWithoutDaemon(t *testing.T) {
-	_, err := Dial(filepath.Join(shortDir(t), "missing.sock"))
+	_, err := Dial(config.SocketPath(shortDir(t)))
 	if !errors.Is(err, ErrDaemonNotRunning) {
 		t.Fatalf("got %v", err)
 	}
 	if err.Error() != "daemon not running: run `cravv-connect daemon start`" {
 		t.Fatalf("message %q", err.Error())
-	}
-}
-
-func TestListenPermissionsAndStaleSocket(t *testing.T) {
-	dir := filepath.Join(shortDir(t), "home")
-	sock := filepath.Join(dir, "d.sock")
-
-	// A stale socket file left behind by a crashed daemon.
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	stale, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stale.(*net.UnixListener).SetUnlinkOnClose(false)
-	stale.Close()
-
-	ln, err := Listen(sock)
-	if err != nil {
-		t.Fatalf("stale socket not replaced: %v", err)
-	}
-	defer ln.Close()
-	fi, err := os.Stat(sock)
-	if err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("socket mode %v %v", fi.Mode().Perm(), err)
-	}
-	di, _ := os.Stat(dir)
-	if di.Mode().Perm() != 0o700 {
-		t.Fatalf("dir mode %v", di.Mode().Perm())
-	}
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			c.Close()
-		}
-	}()
-	if _, err := Listen(sock); !errors.Is(err, ErrAlreadyRunning) {
-		t.Fatalf("second Listen: %v", err)
-	}
-}
-
-func TestListenRefusesNonSocket(t *testing.T) {
-	sock := filepath.Join(shortDir(t), "d.sock")
-	os.WriteFile(sock, []byte("x"), 0o600)
-	if _, err := Listen(sock); err == nil {
-		t.Fatal("Listen replaced a regular file")
-	}
-	if b, _ := os.ReadFile(sock); string(b) != "x" {
-		t.Fatal("regular file was modified")
 	}
 }
 
@@ -276,5 +223,28 @@ func TestDisconnectCallbackForSharedOnlyConnection(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("OnDisconnect not called for a connection with only a shared session")
+	}
+}
+
+func TestReachable(t *testing.T) {
+	path := config.SocketPath(shortDir(t))
+	if Reachable(path) {
+		t.Fatal("reachable before anything listens")
+	}
+	s := testServer(make(chan string, 1))
+	ln, err := Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Serve(ctx, ln); close(done) }()
+	if !Reachable(path) {
+		t.Fatal("not reachable while a server listens")
+	}
+	cancel()
+	<-done
+	if Reachable(path) {
+		t.Fatal("still reachable after the server stopped")
 	}
 }

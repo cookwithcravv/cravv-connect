@@ -10,6 +10,7 @@ import (
 
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile/privtest"
 )
 
 func testPaths(t *testing.T) Paths {
@@ -22,7 +23,7 @@ func testPaths(t *testing.T) Paths {
 	return p
 }
 
-func TestResolvePathsUsesCravvHomeWith0700(t *testing.T) {
+func TestResolvePathsUsesCravvHomeAndClosesIt(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "state")
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)
@@ -32,16 +33,10 @@ func TestResolvePathsUsesCravvHomeWith0700(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fi, err := os.Stat(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o700 {
-		t.Fatalf("home mode = %o, want 700", fi.Mode().Perm())
-	}
+	privtest.Private(t, home)
 	want := Paths{
 		Home: home, Config: filepath.Join(home, "config.toml"), DB: filepath.Join(home, "store.db"),
-		Audit: filepath.Join(home, "audit.log"), Socket: filepath.Join(home, "daemon.sock"),
+		Audit: filepath.Join(home, "audit.log"), Socket: SocketPath(home),
 		Files: filepath.Join(home, "files"), Log: filepath.Join(home, "daemon.log"),
 	}
 	if p != want {
@@ -53,6 +48,7 @@ func TestResolvePathsDefaultsToHomeDir(t *testing.T) {
 	fake := t.TempDir()
 	t.Setenv(EnvHome, "")
 	t.Setenv("HOME", fake)
+	t.Setenv("USERPROFILE", fake) // the home folder on Windows
 	p, err := ResolvePaths()
 	if err != nil {
 		t.Fatal(err)
@@ -130,19 +126,13 @@ func TestLoadRejectsMalformedLines(t *testing.T) {
 	}
 }
 
-func TestSaveThenLoadRoundTripWith0600(t *testing.T) {
+func TestSaveThenLoadRoundTripInAPrivateFile(t *testing.T) {
 	p := testPaths(t)
 	in := Config{RelayURL: "http://127.0.0.1:8787", DeviceName: "laptop \\ \"x\" # y", PeerQuota: 12345, PAMService: altPAMService(t)}
 	if err := Save(p, in); err != nil {
 		t.Fatal(err)
 	}
-	fi, err := os.Stat(p.Config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("config mode = %o, want 600", fi.Mode().Perm())
-	}
+	privtest.Private(t, p.Config)
 	out, err := Load(p)
 	if err != nil {
 		t.Fatal(err)
@@ -158,8 +148,8 @@ func TestSaveThenLoadRoundTripWith0600(t *testing.T) {
 	}
 }
 
-// altPAMService returns an allowlisted PAM service other than the default,
-// skipping the test on an OS with no allowlist.
+// altPAMService returns an allowlisted PAM service other than the default
+// where there is one.
 func altPAMService(t *testing.T) string {
 	t.Helper()
 	for _, s := range auth.AllowedPAMServices() {
@@ -167,8 +157,7 @@ func altPAMService(t *testing.T) string {
 			return s
 		}
 	}
-	t.Skipf("no alternative PAM service allowlisted on %s", runtime.GOOS)
-	return ""
+	return auth.DefaultPAMService() // the only one, as on Windows
 }
 
 func TestLoadRejectsPAMServiceNotAllowed(t *testing.T) {

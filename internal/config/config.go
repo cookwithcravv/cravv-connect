@@ -79,7 +79,7 @@ func ResolvePaths() (Paths, error) {
 		Config: filepath.Join(home, "config.toml"),
 		DB:     filepath.Join(home, "store.db"),
 		Audit:  filepath.Join(home, "audit.log"),
-		Socket: filepath.Join(home, "daemon.sock"),
+		Socket: SocketPath(home),
 		Files:  filepath.Join(home, "files"),
 		Log:    filepath.Join(home, "daemon.log"),
 	}, nil

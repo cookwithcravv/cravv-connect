@@ -1,6 +1,6 @@
 # Vet and test on every push to main and every pull request: the Go module
-# with cgo (PAM) on Linux and macOS, the no-cgo build, the packages that
-# already work on Windows, and the Cloudflare relay's typecheck and tests.
+# with cgo (PAM) on Linux and macOS and without cgo on Windows, the no-cgo
+# build, and the Cloudflare relay's typecheck and tests.
 name: ci
 
 on:
@@ -17,8 +17,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-15]
+        runner: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash # on Windows too
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,54 +32,35 @@ jobs:
       - name: Install the PAM headers
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
-      # Tracked files only, so relay-cf/node_modules is never looked at.
+      # Tracked files only, so relay-cf/node_modules is never looked at. On
+      # Windows this also shows that .gitattributes keeps the line endings.
       - name: gofmt
         run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
       - name: Vet
         run: go vet ./...
       - name: Test
+        if: runner.os != 'Windows'
         run: go test ./... -race -count=1
+      # The Windows binaries are built without cgo, which -race needs.
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: CGO_ENABLED=0 go test ./... -count=1 -timeout 20m
+      # Some checks need a right or a kind of disk the runner may lack: show
+      # which ones ran.
+      - name: Windows file rules, one by one
+        if: runner.os == 'Windows'
+        run: CGO_ENABLED=0 go test ./internal/pathguard ./internal/privfile ./internal/ipc -count=1 -v
       - name: Build without cgo
         run: CGO_ENABLED=0 go build ./...
+      - name: Vet and build for Windows on ARM
+        if: runner.os == 'Windows'
+        run: |
+          GOARCH=arm64 CGO_ENABLED=0 go vet ./...
+          GOARCH=arm64 CGO_ENABLED=0 go build ./...
       # Known vulnerabilities our code can reach, in Go or in dependencies.
       - name: govulncheck
         if: runner.os == 'Linux'
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
-
-  # internal/cli does not build for Windows yet, so the packages are listed.
-  # internal/daemon builds, but the store cannot open a database there yet:
-  # only its tests that need no store run.
-  windows:
-    runs-on: windows-2025
-    defaults:
-      run:
-        shell: bash
-    env:
-      CGO_ENABLED: "0"
-      PACKAGES: ./internal/auth ./internal/hello ./internal/winrt ./cmd/cravv-winprobe
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-      # Also shows that .gitattributes keeps the line endings.
-      - name: gofmt
-        run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
-      - name: Vet
-        run: |
-          go vet $PACKAGES ./internal/daemon
-          GOARCH=arm64 go vet $PACKAGES ./internal/daemon
-      # Verbose, to show what the runner answers for Windows Hello.
-      - name: Test
-        run: go test $PACKAGES -count=1 -v
-      - name: Test the daemon without a store
-        run: go test ./internal/daemon -count=1 -run '^Test(WindowsNotifier|AppleScript|Osascript|ConfirmCode|InboundDeliver|Outbound|Pairing|Prekey|RateLimiter)'
-      - name: Build the probe
-        run: |
-          GOARCH=amd64 go build -trimpath -o /dev/null ./cmd/cravv-winprobe
-          GOARCH=arm64 go build -trimpath -o /dev/null ./cmd/cravv-winprobe
 
   relay-cf:
     runs-on: ubuntu-24.04

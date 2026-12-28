@@ -3,9 +3,7 @@ package cli
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -45,13 +43,9 @@ func TestDaemonStartTimeoutShowsStderrTail(t *testing.T) {
 // to exit, so a start right after never races it.
 func TestDaemonStopWithServiceWaitsForTheProcess(t *testing.T) {
 	fd := newFakeDaemon(t)
-	cmd := exec.Command("sleep", "0.4")
-	if err := cmd.Start(); err != nil {
-		t.Skipf("no sleep: %v", err)
-	}
-	exited := make(chan struct{})
-	go func() { cmd.Wait(); close(exited) }()
-	os.WriteFile(filepath.Join(fd.home, "daemon.pid"), []byte(strconv.Itoa(cmd.Process.Pid)), 0o600)
+	proc := idleProcess(t)
+	proc.recordIn(t, fd)
+	time.AfterFunc(400*time.Millisecond, proc.end)
 	env, out, errb := fd.env(&fakePrompter{}, "")
 	svc := &fakeService{}
 	env.Service = svc
@@ -59,9 +53,7 @@ func TestDaemonStopWithServiceWaitsForTheProcess(t *testing.T) {
 	if code := Main([]string{"daemon", "stop"}, env); code != 0 || !svc.stopped {
 		t.Fatalf("exit %d %q %q", code, out.String(), errb.String())
 	}
-	select {
-	case <-exited:
-	default:
+	if !processGone(proc.cmd.Process.Pid) {
 		t.Fatalf("stop returned after %v while the old daemon process still ran", time.Since(start))
 	}
 }

@@ -1,3 +1,5 @@
+//go:build unix
+
 package scripts
 
 import (
@@ -6,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -66,9 +67,6 @@ type deployRig struct {
 
 func newDeployRig(t *testing.T) *deployRig {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the deploy script is for macOS and Linux")
-	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is not installed")
 	}

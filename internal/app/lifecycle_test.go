@@ -26,7 +26,7 @@ func shortPaths(t *testing.T) config.Paths {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return config.Paths{
 		Home: dir, Config: filepath.Join(dir, "config.toml"), DB: filepath.Join(dir, "store.db"),
-		Audit: filepath.Join(dir, "audit.log"), Socket: filepath.Join(dir, "d.sock"),
+		Audit: filepath.Join(dir, "audit.log"), Socket: config.SocketPath(dir),
 		Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 	}
 }
