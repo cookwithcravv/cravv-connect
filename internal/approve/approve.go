@@ -22,15 +22,16 @@ import (
 const (
 	// PromptTimeout: a prompt left open this long counts as cancelled.
 	PromptTimeout = 2 * time.Minute
-	// MaxCancelled prompts in a row that the person did not approve block
-	// Hello for BlockTime. The password still works.
+	// MaxCancelled prompts of one kind in a row that the person did not approve
+	// block prompts of that kind (see state) for BlockTime. The password still
+	// works.
 	MaxCancelled = 3
 	BlockTime    = 15 * time.Minute
 
 	// A prompt whose connection closed says nothing about the person, so it
 	// is not one of the MaxCancelled. But a program could show a prompt, hang
 	// up and start over without end. So the next prompt waits WithdrawnGap,
-	// and MaxWithdrawn of them within BlockTime block Hello too. A prompt that
+	// and MaxWithdrawn of one kind within BlockTime block that kind too. A prompt that
 	// Windows ended by itself counts the same, and so does one that was open
 	// when the daemon stopped.
 	WithdrawnGap = 5 * time.Second
@@ -85,11 +86,38 @@ type StateStore interface {
 }
 
 // state is what a restart must not reset. Times are unix milliseconds.
+//
+// Prompts that chats ask for and prompts with a number have limits of their
+// own. A paired machine can start and end the first kind from afar, by taking
+// back what the prompt is about, and that must not take Windows Hello away
+// from the CLI and the web UI.
 type state struct {
+	Numbered limits `json:"numbered"`
+	Chat     limits `json:"chat"`
+	// LastWithdrawn is when a prompt of either kind was last withdrawn: the
+	// gap after it is for both.
+	LastWithdrawn int64 `json:"last_withdrawn,omitempty"`
+	// Open is the kind of the prompt on the screen, "" for none.
+	Open string `json:"open,omitempty"`
+}
+
+// The kinds of prompts.
+const (
+	kindNumbered = "numbered" // Start
+	kindChat     = "chat"     // AskNow
+)
+
+type limits struct {
 	Cancelled    int     `json:"cancelled,omitempty"` // in a row
 	BlockedUntil int64   `json:"blocked_until,omitempty"`
 	Withdrawn    []int64 `json:"withdrawn,omitempty"` // when prompts were withdrawn
-	Open         bool    `json:"open,omitempty"`      // a prompt is on the screen
+}
+
+func (st *state) of(kind string) *limits {
+	if kind == kindChat {
+		return &st.Chat
+	}
+	return &st.Numbered
 }
 
 // Service shows the prompts.
@@ -110,7 +138,7 @@ type Service struct {
 	closed  bool
 	active  *prompt
 	prompts map[string]*prompt // started with Start, until waited for
-	refused map[string]refusal // by reason
+	refused map[string]refusal // by kind and reason
 }
 
 // refusal is when a refused prompt was last audited, and how many were not
@@ -124,6 +152,7 @@ type prompt struct {
 	id     string
 	conn   uint64
 	method string
+	kind   string
 	kills  uint64 // when it opened
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -142,13 +171,16 @@ func New(a hello.Asker, clock core.Clock, lg audit.Logger, store StateStore, kil
 	s := &Service{asker: a, clock: clock, lg: lg, store: store, kills: kills, timeout: PromptTimeout, prompts: map[string]*prompt{}, refused: map[string]refusal{}}
 	now := clock.Now()
 	if err := s.load(); err != nil {
-		s.st = state{BlockedUntil: now.Add(BlockTime).UnixMilli()}
+		blocked := limits{BlockedUntil: now.Add(BlockTime).UnixMilli()}
+		s.st = state{Numbered: blocked, Chat: blocked}
 		s.record("", "state_error", map[string]any{"error": err.Error()})
 	}
-	s.st.BlockedUntil = min(s.st.BlockedUntil, now.Add(BlockTime).UnixMilli())
-	if s.st.Open { // the daemon stopped in the middle of it
-		s.st.Open = false
-		s.withdrawnLocked(now)
+	for _, l := range []*limits{&s.st.Numbered, &s.st.Chat} {
+		l.BlockedUntil = min(l.BlockedUntil, now.Add(BlockTime).UnixMilli())
+	}
+	if kind := s.st.Open; kind != "" { // the daemon stopped in the middle of it
+		s.st.Open = ""
+		s.withdrawnLocked(kind, now)
 		s.saveLocked()
 	}
 	return s
@@ -162,7 +194,12 @@ func (s *Service) load() error {
 	if err := json.Unmarshal([]byte(v), &s.st); err != nil {
 		return err
 	}
-	if s.st.Cancelled < 0 || s.st.BlockedUntil < 0 {
+	for _, l := range []limits{s.st.Numbered, s.st.Chat} {
+		if l.Cancelled < 0 || l.BlockedUntil < 0 {
+			return fmt.Errorf("bad %s", stateKey)
+		}
+	}
+	if s.st.Open != "" && s.st.Open != kindNumbered && s.st.Open != kindChat {
 		return fmt.Errorf("bad %s", stateKey)
 	}
 	return nil
@@ -227,7 +264,7 @@ func (s *Service) Start(conn uint64, method, text string, onApprove func() error
 		return "", "", err
 	}
 	number = fmt.Sprintf("%04d", n.Int64())
-	p, err := s.open(conn, method, true)
+	p, err := s.open(conn, method, kindNumbered)
 	if err != nil {
 		return "", "", err
 	}
@@ -286,7 +323,7 @@ func (s *Service) find(conn uint64, id string) (*prompt, error) {
 }
 
 // AskNow shows a prompt without a number and waits for the answer. It is in
-// the same queue and under the same limits. The end of ctx withdraws it, and
+// the same queue, and has limits of its own. The end of ctx withdraws it, and
 // so does the kill switch (ErrKilled).
 func (s *Service) AskNow(ctx context.Context, method, text string) error {
 	if ctx.Err() != nil {
@@ -295,7 +332,7 @@ func (s *Service) AskNow(ctx context.Context, method, text string) error {
 	if utf8.RuneCountInString(text) > MaxPrompt {
 		return ErrTooLong
 	}
-	p, err := s.open(0, method, false)
+	p, err := s.open(0, method, kindChat)
 	if err != nil {
 		return err
 	}
@@ -361,7 +398,7 @@ func (s *Service) withdraw(p *prompt) {
 }
 
 // open takes the one prompt slot, unless a limit says no.
-func (s *Service) open(conn uint64, method string, keep bool) (*prompt, error) {
+func (s *Service) open(conn uint64, method, kind string) (*prompt, error) {
 	if !s.isOpen() && !s.Available() { // an open prompt is the better answer
 		return nil, hello.ErrUnavailable
 	}
@@ -371,52 +408,51 @@ func (s *Service) open(conn uint64, method string, keep bool) (*prompt, error) {
 	switch {
 	case s.closed:
 		return nil, hello.ErrUnavailable
-	case now.UnixMilli() < s.st.BlockedUntil:
-		s.refuseLocked(now, method, "blocked")
+	case now.UnixMilli() < s.st.of(kind).BlockedUntil:
+		s.refuseLocked(now, method, kind, "blocked")
 		return nil, ErrBlocked
 	case s.active != nil:
-		s.refuseLocked(now, method, "busy")
+		s.refuseLocked(now, method, kind, "busy")
 		return nil, hello.ErrBusy
 	}
-	if n := len(s.st.Withdrawn); n > 0 {
-		// A clock set back must not stretch the gap.
-		if since := now.UnixMilli() - s.st.Withdrawn[n-1]; since >= 0 && since < WithdrawnGap.Milliseconds() {
-			s.refuseLocked(now, method, "too_soon")
-			return nil, errGap
-		}
+	// A clock set back must not stretch the gap.
+	if since := now.UnixMilli() - s.st.LastWithdrawn; since >= 0 && since < WithdrawnGap.Milliseconds() {
+		s.refuseLocked(now, method, kind, "too_soon")
+		return nil, errGap
 	}
 	for id, old := range s.prompts { // answers nobody asked for
 		if now.Sub(old.ended) >= PromptTimeout {
 			delete(s.prompts, id)
 		}
 	}
-	p := &prompt{id: core.NewID(), conn: conn, method: method, kills: s.kills(), done: make(chan struct{})}
+	p := &prompt{id: core.NewID(), conn: conn, method: method, kind: kind, kills: s.kills(), done: make(chan struct{})}
 	p.ctx, p.cancel = context.WithTimeout(context.Background(), s.timeout)
 	s.active = p
-	if keep {
+	if kind == kindNumbered {
 		s.prompts[p.id] = p
 	}
 	// Written before the prompt shows, so stopping the daemon cannot hide it.
-	s.st.Open = true
+	s.st.Open = kind
 	s.saveLocked()
 	return p, nil
 }
 
 // refuseLocked audits a refused prompt. A program can ask without end, so
-// each reason is written at most once per refusedEvery, with the number of
+// each reason is written, for each kind, at most once per refusedEvery, with the number of
 // those left out.
-func (s *Service) refuseLocked(now time.Time, method, reason string) {
-	r := s.refused[reason]
+func (s *Service) refuseLocked(now time.Time, method, kind, reason string) {
+	key := kind + " " + reason
+	r := s.refused[key]
 	if !r.at.IsZero() && now.Sub(r.at) < refusedEvery {
 		r.skipped++
-		s.refused[reason] = r
+		s.refused[key] = r
 		return
 	}
 	extra := map[string]any{"reason": reason}
 	if r.skipped > 0 {
 		extra["not_logged"] = r.skipped
 	}
-	s.refused[reason] = refusal{at: now}
+	s.refused[key] = refusal{at: now}
 	s.record(method, "refused", extra)
 }
 
@@ -432,35 +468,35 @@ func (s *Service) run(p *prompt, text string, onApprove func() error) {
 	switch {
 	case s.kills() != p.kills:
 		outcome, err = "killed", ErrKilled
-		s.withdrawnLocked(now)
+		s.withdrawnLocked(p.kind, now)
 	case p.withdrawn:
 		// Also when the person approved in the same moment.
 		outcome, err = "withdrawn", hello.ErrCancelled
-		s.withdrawnLocked(now)
+		s.withdrawnLocked(p.kind, now)
 	case late:
 		outcome, err = "timeout", fmt.Errorf("%w in time", hello.ErrCancelled)
-		s.cancelledLocked(now)
+		s.cancelledLocked(p.kind, now)
 	case err == nil:
 		outcome = "approved"
-		s.st.Cancelled = 0
+		s.st.of(p.kind).Cancelled = 0
 	case errors.Is(err, hello.ErrUnavailable):
 		outcome = "unavailable"
-		s.withdrawnLocked(now)
+		s.withdrawnLocked(p.kind, now)
 	case errors.Is(err, hello.ErrBusy):
 		outcome = "busy"
-		s.withdrawnLocked(now)
+		s.withdrawnLocked(p.kind, now)
 	default:
 		outcome = "cancelled"
 		if !errors.Is(err, hello.ErrCancelled) {
 			err = fmt.Errorf("%w: %w", hello.ErrCancelled, err)
 		}
-		s.cancelledLocked(now)
+		s.cancelledLocked(p.kind, now)
 	}
-	s.st.Open = false
+	s.st.Open = ""
 	s.saveLocked()
 	extra := map[string]any{}
-	if s.st.BlockedUntil > now.UnixMilli() {
-		extra["blocked_until"] = time.UnixMilli(s.st.BlockedUntil).UTC()
+	if until := s.st.of(p.kind).BlockedUntil; until > now.UnixMilli() {
+		extra["blocked_until"] = time.UnixMilli(until).UTC()
 	}
 	s.mu.Unlock()
 
@@ -480,24 +516,26 @@ func (s *Service) run(p *prompt, text string, onApprove func() error) {
 }
 
 // cancelledLocked counts a prompt the person did not approve.
-func (s *Service) cancelledLocked(now time.Time) {
-	s.st.Cancelled++
-	if s.st.Cancelled >= MaxCancelled {
-		s.blockLocked(now)
+func (s *Service) cancelledLocked(kind string, now time.Time) {
+	l := s.st.of(kind)
+	l.Cancelled++
+	if l.Cancelled >= MaxCancelled {
+		l.block(now)
 	}
 }
 
 // withdrawnLocked counts a prompt that ended without the person.
-func (s *Service) withdrawnLocked(now time.Time) {
+func (s *Service) withdrawnLocked(kind string, now time.Time) {
 	ms := now.UnixMilli()
-	s.st.Withdrawn = slices.DeleteFunc(s.st.Withdrawn, func(at int64) bool { return ms-at >= BlockTime.Milliseconds() })
-	s.st.Withdrawn = append(s.st.Withdrawn, ms)
-	if len(s.st.Withdrawn) >= MaxWithdrawn {
-		s.blockLocked(now)
+	s.st.LastWithdrawn = ms
+	l := s.st.of(kind)
+	l.Withdrawn = slices.DeleteFunc(l.Withdrawn, func(at int64) bool { return ms-at >= BlockTime.Milliseconds() })
+	l.Withdrawn = append(l.Withdrawn, ms)
+	if len(l.Withdrawn) >= MaxWithdrawn {
+		l.block(now)
 	}
 }
 
-func (s *Service) blockLocked(now time.Time) {
-	s.st.Cancelled, s.st.Withdrawn = 0, nil
-	s.st.BlockedUntil = now.Add(BlockTime).UnixMilli()
+func (l *limits) block(now time.Time) {
+	*l = limits{BlockedUntil: now.Add(BlockTime).UnixMilli()}
 }

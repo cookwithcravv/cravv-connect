@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/approve"
 	"github.com/cookwithcravv/cravv-connect/internal/audit"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/daemon"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 )
@@ -243,4 +246,57 @@ func TestReviewHelloKeepsPurposeAndNoteApart(t *testing.T) {
 			t.Errorf("%q, %q: %s, %v", c.purpose, c.note, got, err)
 		}
 	}
+}
+
+// A paired machine can make its items disappear as often as it likes, and a
+// chat can ask for prompts nobody answers. Neither may take Windows Hello
+// away from the CLI and the web UI.
+func TestChatPromptsBlockOnlyChatPrompts(t *testing.T) {
+	check := func(t *testing.T, e *approveEnv, clock *core.FakeClock) {
+		t.Helper()
+		e.ask.mu.Lock()
+		e.ask.during, e.ask.err = nil, nil
+		e.ask.mu.Unlock()
+		clock.Advance(daemon.HelloPause)
+		l := e.request(t, store.Link{Proposed: core.PermMessages})
+		if _, err := e.reviewHello(e.chat, linkItem(l)); !ipc.IsKind(err, ipc.KindHelloBlocked) {
+			t.Errorf("review.hello: %v, want blocked", err)
+		}
+		c := e.dial()
+		approveCall(t, c, ipc.MethodApprovalsList, ipc.Empty{})
+		e.mustCall(t, c, ipc.MethodApprovalsList, nil)
+	}
+	t.Run("five items that disappear", func(t *testing.T) {
+		clock := core.NewFakeClock(time.Now())
+		e := newApproveEnvAt(t, clock)
+		for range 5 {
+			l := e.request(t, store.Link{Proposed: core.PermMessages})
+			e.ask.mu.Lock()
+			e.ask.during, e.ask.err = func(ctx context.Context) {
+				if err := e.dial().Call(context.Background(), ipc.MethodLinkDecide, ipc.LinkDecideParams{Link: l.Num}, nil); err != nil {
+					t.Error(err)
+				}
+				<-ctx.Done()
+			}, hello.ErrCancelled
+			e.ask.mu.Unlock()
+			if _, err := e.reviewHello(e.chat, linkItem(l)); !ipc.IsKind(err, ipc.KindApprovalChanged) {
+				t.Fatal(err)
+			}
+			clock.Advance(approve.WithdrawnGap)
+		}
+		check(t, e, clock)
+	})
+	t.Run("three unanswered prompts", func(t *testing.T) {
+		clock := core.NewFakeClock(time.Now())
+		e := newApproveEnvAt(t, clock)
+		e.ask.err = hello.ErrCancelled
+		l := e.request(t, store.Link{Proposed: core.PermMessages})
+		for range 3 {
+			if _, err := e.reviewHello(e.chat, linkItem(l)); !ipc.IsKind(err, ipc.KindHelloCancelled) {
+				t.Fatal(err)
+			}
+			clock.Advance(daemon.HelloPause)
+		}
+		check(t, e, clock)
+	})
 }

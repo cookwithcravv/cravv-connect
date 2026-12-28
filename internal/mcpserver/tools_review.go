@@ -520,7 +520,7 @@ func (r *reviewer) hello(ctx context.Context, it ipc.ReviewItemView) (line strin
 		}
 	case ipc.IsKind(err, ipc.KindHelloBlocked):
 		stop = true
-		why = "too many Windows Hello prompts were not approved, so there are none for up to 15 minutes. Until then the human decides with their password: " + passwordPath(it) + "."
+		why = "too many Windows Hello prompts for chats were not approved, so chats get none for up to 15 minutes. Until then the human decides elsewhere: " + passwordPath(it) + "."
 	case ipc.IsKind(err, ipc.KindHelloUnavailable):
 		why = "no answer from a form, and Windows Hello is not available on this machine. The human decides with their password: " + passwordPath(it) + "."
 	default:

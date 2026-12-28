@@ -285,10 +285,13 @@ given and not used.
 - A task refused this way needs the password. A person who only knows their
   PIN cannot approve it on that PC.
 - **Limits.** One prompt at a time (`hello_busy`), open for at most 2
-  minutes. After 3 prompts in a row that were not approved, `hello_blocked`
-  for 15 minutes. Closing the connection withdraws its prompt. That does not
+  minutes. Prompts with a number and prompts for a chat (`review.hello`) are
+  counted separately, so nothing a chat or a paired machine does blocks the
+  first kind. After 3 of one kind in a row that were not approved, that kind
+  gets `hello_blocked` for 15 minutes. Closing the connection withdraws its prompt. That does not
   count as one of the 3, but the next prompt waits 5 seconds (`hello_busy`),
-  and 5 such prompts within 15 minutes block Hello for 15 minutes too. The
+  which holds for both kinds, and 5 such prompts within 15 minutes block their
+  kind for 15 minutes too. The
   limits survive a daemon restart, and a prompt that a restart cut off counts
   as withdrawn. How each prompt ended is written to the audit log
   (`hello_prompt`), without its text, and refused ones at most once a minute

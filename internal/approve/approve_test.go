@@ -265,9 +265,6 @@ func TestThreeCancelledBlockHello(t *testing.T) {
 		}
 	}
 	e.startErr(ErrBlocked)
-	if err := e.s.AskNow(context.Background(), "review", "x"); !errors.Is(err, ErrBlocked) {
-		t.Fatalf("AskNow = %v, want blocked", err)
-	}
 	e.restart()
 	e.startErr(ErrBlocked)
 	e.clock.Advance(15*time.Minute - time.Second)
@@ -297,14 +294,19 @@ func TestCancelCountSurvivesRestartAndApprovalResetsIt(t *testing.T) {
 
 func TestUnreadableStateStartsBlocked(t *testing.T) {
 	for name, st := range map[string]*memState{
-		"error":    {m: map[string]string{}, err: errors.New("disk")},
-		"garbage":  {m: map[string]string{stateKey: "{"}},
-		"negative": {m: map[string]string{stateKey: `{"cancelled":-9}`}},
+		"error":         {m: map[string]string{}, err: errors.New("disk")},
+		"garbage":       {m: map[string]string{stateKey: "{"}},
+		"negative":      {m: map[string]string{stateKey: `{"numbered":{"cancelled":-9}}`}},
+		"negative chat": {m: map[string]string{stateKey: `{"chat":{"blocked_until":-9}}`}},
+		"odd open":      {m: map[string]string{stateKey: `{"open":"x"}`}},
 	} {
 		e := newEnv(t)
 		e.state = st
 		e.restart()
 		e.startErr(ErrBlocked)
+		if err := e.askNow(nil); !errors.Is(err, ErrBlocked) {
+			t.Errorf("%s: AskNow = %v, want blocked", name, err)
+		}
 		e.clock.Advance(BlockTime)
 		if err := e.round(nil); err != nil {
 			t.Errorf("%s: after the block: %v", name, err)
@@ -315,7 +317,7 @@ func TestUnreadableStateStartsBlocked(t *testing.T) {
 // A stored block never lasts longer than BlockTime from the start.
 func TestStoredBlockIsCapped(t *testing.T) {
 	e := newEnv(t)
-	e.state.m[stateKey] = `{"blocked_until":99999999999999}`
+	e.state.m[stateKey] = `{"numbered":{"blocked_until":99999999999999}}`
 	e.restart()
 	e.startErr(ErrBlocked)
 	e.clock.Advance(BlockTime)
@@ -448,4 +450,86 @@ func TestCloseEndsThePrompt(t *testing.T) {
 		t.Fatalf("Wait = %v", err)
 	}
 	e.startErr(hello.ErrUnavailable)
+}
+
+// askNow shows a chat prompt that gets this answer, if it opens.
+func (e *env) askNow(answer error) error {
+	e.t.Helper()
+	e.ask.answers <- answer
+	err := e.s.AskNow(context.Background(), "review.hello", "x")
+	select {
+	case <-e.ask.shown:
+	default:
+		<-e.ask.answers // no prompt took it
+	}
+	return err
+}
+
+// Chat prompts and prompts with a number have limits of their own.
+func TestLimitsAreSeparate(t *testing.T) {
+	e := newEnv(t)
+	for range MaxCancelled {
+		if err := e.askNow(hello.ErrCancelled); !errors.Is(err, hello.ErrCancelled) {
+			t.Fatal(err)
+		}
+	}
+	for range 2 { // also after a restart
+		if err := e.askNow(nil); !errors.Is(err, ErrBlocked) {
+			t.Fatalf("AskNow = %v, want blocked", err)
+		}
+		if err := e.round(nil); err != nil {
+			t.Fatalf("a prompt with a number: %v", err)
+		}
+		e.restart()
+	}
+
+	e = newEnv(t)
+	for range MaxCancelled {
+		e.round(hello.ErrCancelled)
+	}
+	e.startErr(ErrBlocked)
+	if err := e.askNow(nil); err != nil {
+		t.Fatalf("a chat prompt: %v", err)
+	}
+	e.startErr(ErrBlocked) // approving a chat prompt lifts nothing here
+}
+
+// The gap after a withdrawn prompt is for both kinds, also when that prompt
+// was the one that blocked its kind.
+func TestGapIsShared(t *testing.T) {
+	e := newEnv(t)
+	for i := range MaxWithdrawn {
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() { <-e.ask.shown; cancel() }()
+		if err := e.s.AskNow(ctx, "review.hello", "x"); !errors.Is(err, hello.ErrCancelled) {
+			t.Fatalf("%d: %v", i, err)
+		}
+		e.startErr(errGap)
+		e.restart()
+		e.startErr(errGap)
+		e.clock.Advance(WithdrawnGap)
+	}
+	if err := e.askNow(nil); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("AskNow = %v, want blocked", err)
+	}
+	if err := e.round(nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A prompt that a restart cut off counts for its own kind.
+func TestRestartCountsForTheRightKind(t *testing.T) {
+	e := newEnv(t)
+	for range MaxWithdrawn {
+		go func() { _ = e.s.AskNow(context.Background(), "review.hello", "x") }()
+		<-e.ask.shown
+		e.restart()
+		e.clock.Advance(WithdrawnGap)
+	}
+	if err := e.askNow(nil); !errors.Is(err, ErrBlocked) {
+		t.Fatalf("AskNow = %v, want blocked", err)
+	}
+	if err := e.round(nil); err != nil {
+		t.Fatal(err)
+	}
 }
