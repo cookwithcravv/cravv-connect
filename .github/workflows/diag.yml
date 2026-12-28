@@ -1,4 +1,4 @@
-# Temporary: where the time of the install.ps1 tests goes on ARM.
+# Temporary: what powershell.exe waits for on a fresh ARM runner.
 name: diag
 on:
   push:
@@ -7,12 +7,8 @@ permissions:
   contents: read
 jobs:
   timing:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [windows-2025, windows-11-arm]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    runs-on: windows-11-arm
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,35 +16,14 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - name: Defender and native images
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          Get-MpComputerStatus | Format-List AMRunningMode, RealTimeProtectionEnabled, BehaviorMonitorEnabled
-          (Get-MpPreference).ExclusionPath
-          Get-ChildItem C:\Windows\Microsoft.NET | Format-Table Name
-          Get-ChildItem C:\Windows\assembly -Directory | Format-Table Name
-          foreach ($d in Get-ChildItem C:\Windows\Microsoft.NET\Framework*\v4*) { $n = "$d\ngen.exe"; if (Test-Path $n) { "== $n"; & $n queue status; & $n display System.Management.Automation 2>&1 | Select-Object -First 12 } }
       - name: Timing
         shell: bash
-        run: ZZ_TIMING=1 CGO_ENABLED=0 go test ./scripts -run ZZTiming -count=1 -v -timeout 35m
-      - name: After compiling the native images
+        run: ZZ_TIMING=1 CGO_ENABLED=0 go test ./scripts -run ZZ -count=1 -v -timeout 20m
+      - name: After it
         shell: pwsh
         continue-on-error: true
         run: |
-          foreach ($i in 1..3) { "before: $((Measure-Command { powershell.exe -NoProfile -Command 'exit 0' }).TotalMilliseconds)" }
-          foreach ($d in Get-ChildItem C:\Windows\Microsoft.NET\Framework*\v4*) { $n = "$d\ngen.exe"; if (Test-Path $n) { "$n $((Measure-Command { & $n executeQueuedItems /nologo | Out-Null }).TotalSeconds) s" } }
-          foreach ($i in 1..3) { "after: $((Measure-Command { powershell.exe -NoProfile -Command 'exit 0' }).TotalMilliseconds)" }
-  each-test:
-    runs-on: windows-11-arm
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-      - name: Each test
-        shell: bash
-        run: CGO_ENABLED=0 go test ./scripts -count=1 -v -timeout 55m | grep -E -- '--- |^ok|FAIL|panic'
+          netsh winhttp show proxy
+          Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' | Format-List AutoDetect, ProxyEnable, AutoConfigURL
+          Get-MpComputerStatus | Format-List RealTimeProtectionEnabled, IoavProtectionEnabled
+          Get-DnsClientCache | Format-Table Entry, Data
