@@ -309,6 +309,10 @@ func TestLockedMessageNamesTheRealTime(t *testing.T) {
 
 // Every action's error goes through message.
 func TestHelloMessages(t *testing.T) {
+	const notYours = "If a Windows Hello prompt is open now, cancel it. It is not yours."
+	if got := message(&ipc.RemoteError{Kind: ipc.KindHelloBusy}); !strings.Contains(got, notYours) {
+		t.Errorf("busy: %q", got)
+	}
 	got := message(&ipc.RemoteError{Kind: ipc.KindHelloTooLong})
 	for _, want := range []string{"needs your Windows password", "The Approvals page shows a task in full", "With only a PIN you cannot approve it on this PC yet."} {
 		if !strings.Contains(got, want) {

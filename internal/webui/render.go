@@ -120,7 +120,8 @@ func message(err error) string {
 	case ipc.IsKind(err, ipc.KindHelloCancelled):
 		return "The Windows Hello prompt was not approved. Try again, or use your login password."
 	case ipc.IsKind(err, ipc.KindHelloBusy):
-		return "Another Windows Hello prompt is open or was just closed. Wait a few seconds and try again, or use your login password."
+		return "Another Windows Hello prompt is open or was just closed. If a Windows Hello prompt is open now, cancel it. It is not yours. " +
+			"Then wait a few seconds and try again, or use your login password."
 	case ipc.IsKind(err, ipc.KindHelloBlocked):
 		return "Too many Windows Hello prompts were not approved. Use your login password, or try again in 15 minutes."
 	case ipc.IsKind(err, ipc.KindHelloUnavailable):

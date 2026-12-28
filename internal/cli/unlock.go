@@ -61,7 +61,7 @@ var passwordInstead = map[string]string{
 	ipc.KindHelloUnavailable: "", // usual on a PC without a PIN
 	ipc.KindHelloCancelled:   "The Windows Hello prompt was not approved. Use your password instead.",
 	ipc.KindHelloBlocked:     "Too many Windows Hello prompts were not approved, so there are none for up to 15 minutes. Use your password instead.",
-	ipc.KindHelloBusy:        "Another Windows Hello prompt is open or was just closed. Use your password instead.",
+	ipc.KindHelloBusy:        "Another Windows Hello prompt is open or was just closed. If a Windows Hello prompt is open now, cancel it. It is not yours. Use your password instead.",
 	ipc.KindHelloTooLong: "Windows Hello cannot show all of this exactly as it is, so approving it needs your Windows password. " +
 		"cravv-connect approvals shows a task in full. With only a PIN you cannot approve it on this PC yet.",
 }
