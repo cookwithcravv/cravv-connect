@@ -13,6 +13,7 @@ import (
 
 	"github.com/cookwithcravv/cravv-connect/internal/install"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/pathguard"
 	"github.com/spf13/cobra"
 )
 
@@ -265,6 +266,9 @@ func serviceBinary(env *Env) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// On Windows this keeps a path through a junction as it is. That is right:
+	// such a path works, and a junction like Scoop's "current" leads to the new
+	// version after an update, while the resolved path would name the old one.
 	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
 		bin = resolved
 	}
@@ -288,14 +292,22 @@ func isTemporaryBinary(goos, bin string) bool {
 	} else if strings.Contains(bin, "/go-build") {
 		return true
 	}
-	tmps := []string{os.TempDir()}
-	if r, err := filepath.EvalSymlinks(os.TempDir()); err == nil {
+	// Both as they are written and as they really are: on Windows a junction or
+	// a short name (C:\Users\RUNNER~1) can stand in either. On other systems
+	// serviceBinary has resolved bin already.
+	bins, tmps := []string{bin}, []string{os.TempDir()}
+	if r, err := pathguard.RealPath(bin); err == nil {
+		bins = append(bins, r)
+	}
+	if r, err := pathguard.RealPath(os.TempDir()); err == nil {
 		tmps = append(tmps, r)
 	}
 	for _, tmp := range tmps {
 		tmp = filepath.Clean(tmp)
-		if tmp != "/" && hasPrefix(bin, tmp+string(filepath.Separator)) {
-			return true
+		for _, b := range bins {
+			if tmp != "/" && hasPrefix(b, tmp+string(filepath.Separator)) {
+				return true
+			}
 		}
 	}
 	return false
