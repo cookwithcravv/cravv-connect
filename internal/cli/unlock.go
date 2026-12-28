@@ -25,6 +25,14 @@ const maxPasswordTries = 3
 // addPIN says where Windows Hello is set up, as the end of a sentence.
 const addPIN = "add a PIN in Windows under Settings, Accounts, Sign-in options."
 
+// asksPerson says what a gated command does first, for its help text.
+func asksPerson(env *Env) string {
+	if env.goos() == "windows" {
+		return "asks for Windows Hello or your password"
+	}
+	return "asks for your password"
+}
+
 // passwordError is why the daemon did not accept a password on Windows.
 type passwordError struct {
 	err error

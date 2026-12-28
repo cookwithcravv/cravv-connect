@@ -19,7 +19,7 @@ func newPairCmd(env *Env) *cobra.Command {
 	var noQR bool
 	cmd := &cobra.Command{
 		Use:   "pair",
-		Short: "Create a one-time join code for another machine (asks for your password)",
+		Short: "Create a one-time join code for another machine (" + asksPerson(env) + ")",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -38,7 +38,7 @@ func newPairCmd(env *Env) *cobra.Command {
 func newJoinCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "join <code>",
-		Short: "Join another machine using its join code or bind code (asks for your password)",
+		Short: "Join another machine using its join code or bind code (" + asksPerson(env) + ")",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

@@ -111,7 +111,7 @@ func newLinkAcceptCmd(env *Env) *cobra.Command {
 	var perm string
 	cmd := &cobra.Command{
 		Use:   "accept <link>",
-		Short: "Accept a link request (asks for your password)",
+		Short: "Accept a link request (" + asksPerson(env) + ")",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			num, err := linkArg(args[0])
@@ -167,7 +167,7 @@ func newLinkRejectCmd(env *Env) *cobra.Command {
 func newLinkPermitCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "permit <link> <messages|tasks-ask|tasks-auto>",
-		Short: "Set what the other side of a link may do here (raising asks for your password)",
+		Short: "Set what the other side of a link may do here (raising " + asksPerson(env) + ")",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			num, err := linkArg(args[0])
@@ -216,7 +216,7 @@ func newLinkRestrictCmd(env *Env) *cobra.Command {
 				var v ipc.LinkView
 				err := c.Call(ctx, ipc.MethodLinkRestrict, ipc.LinkPermissionParams{Link: num, Permission: perm}, &v)
 				if errors.Is(err, core.ErrAuthRequired) {
-					return fmt.Errorf("link %d allows less than %s, so this would raise it; run cravv-connect link permit %d %s (asks for your password)", num, perm, num, perm)
+					return fmt.Errorf("link %d allows less than %s, so this would raise it; run cravv-connect link permit %d %s (%s)", num, perm, num, perm, asksPerson(env))
 				}
 				if err != nil {
 					return err

@@ -17,9 +17,13 @@ func init() {
 }
 
 func newApprovalsCmd(env *Env) *cobra.Command {
+	once := asksPerson(env)
+	if env.goos() != "windows" { // a password lasts for the whole list, Windows Hello for one task
+		once += " once"
+	}
 	return &cobra.Command{
 		Use:   "approvals",
-		Short: "Review tasks waiting for your approval (asks for your password once)",
+		Short: "Review tasks waiting for your approval (" + once + ")",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -85,7 +89,7 @@ func decide(ctx context.Context, env *Env, c Caller, id string, approve bool) er
 func newDecideCmd(env *Env, verb string, approve bool) *cobra.Command {
 	return &cobra.Command{
 		Use:   verb + " <task-id>",
-		Short: strings.ToUpper(verb[:1]) + verb[1:] + " one pending task (asks for your password)",
+		Short: strings.ToUpper(verb[:1]) + verb[1:] + " one pending task (" + asksPerson(env) + ")",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withConn(cmd.Context(), env, func(c Caller) error {

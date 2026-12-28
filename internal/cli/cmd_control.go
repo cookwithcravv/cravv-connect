@@ -29,7 +29,7 @@ func newKillCmd(env *Env) *cobra.Command {
 					return err
 				}
 				fmt.Fprintln(env.Stdout, "Kill switch is on. All traffic stopped.")
-				fmt.Fprintln(env.Stdout, "Run `cravv-connect resume` to turn it off (asks for your password).")
+				fmt.Fprintln(env.Stdout, "Run `cravv-connect resume` to turn it off ("+asksPerson(env)+").")
 				return nil
 			})
 		},
@@ -39,7 +39,7 @@ func newKillCmd(env *Env) *cobra.Command {
 func newResumeCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "resume",
-		Short: "Turn the kill switch off (asks for your password)",
+		Short: "Turn the kill switch off (" + asksPerson(env) + ")",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -62,7 +62,7 @@ func newResumeCmd(env *Env) *cobra.Command {
 func newAllowPathCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "allow-path <dir>",
-		Short: "Let agents send files from an extra folder (asks for your password)",
+		Short: "Let agents send files from an extra folder (" + asksPerson(env) + ")",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()
