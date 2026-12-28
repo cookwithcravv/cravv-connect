@@ -20,6 +20,13 @@ var errNoPeerProcess = errors.New("not a socket or named pipe")
 var errForeignPipe = errors.New("another user's program holds the name of cravv-connect's local connection; " +
 	"nothing was sent to it")
 
+// ErrOtherRights is returned by Call when this process has administrator
+// rights and the daemon does not, and the daemon closed the connection without
+// an answer: Windows does not tell it whose process this is. The daemon runs.
+// It happens only on Windows.
+var ErrOtherRights = errors.New("the daemon is running without administrator rights and cannot check a program that has them: " +
+	"run this command again in a normal terminal, not as administrator")
+
 // Listen opens the daemon's local connection at path (config.SocketPath): a
 // unix socket, or a named pipe on Windows. Only the current user can connect.
 // It returns ErrAlreadyRunning when a live daemon already listens there.

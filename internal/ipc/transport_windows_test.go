@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -175,6 +176,10 @@ func TestPipeRefusesForeignOwner(t *testing.T) {
 	if _, err := Dial(path); !errors.Is(err, errForeignPipe) || errors.Is(err, ErrDaemonNotRunning) {
 		t.Fatalf("Dial = %v, want errForeignPipe", err)
 	}
+	// The client may be gone before Accept noticed it, and Accept then waits
+	// for the next one. Closing the listener ends that wait, but not a read on
+	// a connection that stayed open.
+	time.AfterFunc(500*time.Millisecond, func() { ln.Close() })
 	select {
 	case r := <-got:
 		if r.n != 0 || r.err == nil {
@@ -345,4 +350,39 @@ func TestPipeListenAfterServerLeavesStuckClient(t *testing.T) {
 		t.Fatalf("Listen while a stuck client is open: %v", err)
 	}
 	again.Close()
+}
+
+// A daemon restarts while clients keep trying to connect: the name may be
+// taken for a moment after the last daemon closed it.
+func TestPipeListenAgainWhileClientsDial(t *testing.T) {
+	path := pipePathFor(t)
+	stop := make(chan struct{})
+	var dialers sync.WaitGroup
+	for range 4 {
+		dialers.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if c, err := Dial(path); err == nil {
+					c.Close()
+				}
+			}
+		})
+	}
+	defer func() { close(stop); dialers.Wait() }()
+	for round := range 100 {
+		ln, err := Listen(path)
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { NewServer(Options{}).Serve(ctx, ln); close(done) }()
+		time.Sleep(5 * time.Millisecond)
+		cancel()
+		<-done
+	}
 }

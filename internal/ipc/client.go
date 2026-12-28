@@ -106,7 +106,7 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 	_, err = c.conn.Write(append(line, '\n'))
 	c.wmu.Unlock()
 	if err != nil {
-		return ErrClosed
+		return c.endErr()
 	}
 
 	var resp Response
@@ -116,7 +116,7 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 		select {
 		case resp = <-ch:
 		default:
-			return ErrClosed
+			return c.endErr()
 		}
 	case <-ctx.Done():
 		c.sendCancel(id)
@@ -131,6 +131,17 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 		}
 	}
 	return nil
+}
+
+// endErr says why the connection ended: ErrClosed, unless the connection
+// knows that the daemon refused this process.
+func (c *Client) endErr() error {
+	if r, ok := c.conn.(interface{ refused() error }); ok {
+		if err := r.refused(); err != nil {
+			return err
+		}
+	}
+	return ErrClosed
 }
 
 // sendCancel tells the daemon to stop request id (best effort): a cancelled

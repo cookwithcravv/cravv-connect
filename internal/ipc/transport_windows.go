@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Microsoft/go-winio"
@@ -21,6 +22,8 @@ const (
 	// dialWait limits how long dial waits for a pipe that exists but does not
 	// accept. A daemon accepts again within milliseconds.
 	dialWait = 5 * time.Second
+	// listenWait is how long listen waits for a name nobody answers at.
+	listenWait = 2 * time.Second
 )
 
 // selfSID is the user this process runs as; a variable so tests can pretend
@@ -46,28 +49,42 @@ func listen(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	ln, err := winio.ListenPipe(path, &winio.PipeConfig{
-		SecurityDescriptor: "O:" + sid.String() + "D:P(A;;GA;;;" + sid.String() + ")",
-		InputBufferSize:    pipeBuffer,
-		OutputBufferSize:   pipeBuffer,
-	})
-	if err == nil {
-		return ln, nil
+	for deadline := time.Now().Add(listenWait); ; time.Sleep(10 * time.Millisecond) {
+		ln, err := winio.ListenPipe(path, &winio.PipeConfig{
+			SecurityDescriptor: "O:" + sid.String() + "D:P(A;;GA;;;" + sid.String() + ")",
+			InputBufferSize:    pipeBuffer,
+			OutputBufferSize:   pipeBuffer,
+		})
+		if err == nil {
+			return ln, nil
+		}
+		// The name is taken: by a daemon of this user, or by someone else.
+		if err := whoHolds(path); err != nil {
+			return nil, err
+		}
+		// Nobody answers: the last daemon's pipe is just going away.
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("ipc: listen: %w", err)
+		}
 	}
-	// The name is taken: by a daemon of this user, or by someone else.
+}
+
+// whoHolds returns ErrAlreadyRunning or errForeignPipe when someone listens
+// at path, and nil when nobody does.
+func whoHolds(path string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	c, derr := dial(ctx, path)
+	c, err := dial(ctx, path)
 	switch {
-	case derr == nil:
+	case err == nil:
 		c.Close()
-		return nil, ErrAlreadyRunning
-	case errors.Is(derr, errForeignPipe):
-		return nil, derr
-	case errors.Is(derr, context.DeadlineExceeded): // it exists, but is busy
-		return nil, ErrAlreadyRunning
+		return ErrAlreadyRunning
+	case errors.Is(err, errForeignPipe):
+		return err
+	case errors.Is(err, context.DeadlineExceeded): // it exists, but is busy
+		return ErrAlreadyRunning
 	}
-	return nil, fmt.Errorf("ipc: listen: %w", err)
+	return nil
 }
 
 // dial connects to the pipe and checks who owns it before the caller can
@@ -96,7 +113,7 @@ func dial(ctx context.Context, path string) (net.Conn, error) {
 		c.Close()
 		return nil, err
 	}
-	return &clientPipe{c}, nil
+	return &clientPipe{Conn: c, moreRights: moreRightsThanServer(c)}, nil
 }
 
 func checkPipeOwner(c net.Conn, want *windows.SID) error {
@@ -121,10 +138,49 @@ func checkPipeOwner(c net.Conn, want *windows.SID) error {
 // clientPipe closes itself when the daemon has gone. Windows keeps a pipe's
 // name in use while anyone holds an end of it, so a client that only noticed
 // the end but stayed open would keep the next daemon from starting.
-type clientPipe struct{ net.Conn }
+type clientPipe struct {
+	net.Conn
+	moreRights bool // this process is elevated and the daemon is not
+	answered   atomic.Bool
+}
+
+// refused explains a connection that ended: a daemon without administrator
+// rights may not read the user of a process that has them (verifyPeer), so it
+// closes the connection before it answers anything.
+func (c *clientPipe) refused() error {
+	if c.moreRights && !c.answered.Load() {
+		return ErrOtherRights
+	}
+	return nil
+}
+
+// moreRightsThanServer reports whether this process has administrator rights
+// and the pipe's server process does not.
+func moreRightsThanServer(c net.Conn) bool {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return false
+	}
+	h, ok := pipeHandle(c)
+	if !ok {
+		return false
+	}
+	var pid uint32
+	if err := windows.GetNamedPipeServerProcessId(h, &pid); err != nil {
+		return false
+	}
+	t, err := processToken(pid)
+	if err != nil {
+		return false
+	}
+	defer t.Close()
+	return !t.IsElevated()
+}
 
 func (c *clientPipe) Read(b []byte) (int, error) {
 	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.answered.Store(true)
+	}
 	if errors.Is(err, io.EOF) {
 		c.Conn.Close()
 	}
@@ -177,14 +233,22 @@ func verifyPeer(c net.Conn) error {
 	return nil
 }
 
-func processUser(pid uint32) (*windows.SID, error) {
+func processToken(pid uint32) (windows.Token, error) {
 	p, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
 	if err != nil {
-		return nil, err
+		return 0, fmt.Errorf("open process: %w", err)
 	}
 	defer windows.CloseHandle(p)
 	var t windows.Token
 	if err := windows.OpenProcessToken(p, windows.TOKEN_QUERY, &t); err != nil {
+		return 0, fmt.Errorf("open token: %w", err)
+	}
+	return t, nil
+}
+
+func processUser(pid uint32) (*windows.SID, error) {
+	t, err := processToken(pid)
+	if err != nil {
 		return nil, err
 	}
 	defer t.Close()
