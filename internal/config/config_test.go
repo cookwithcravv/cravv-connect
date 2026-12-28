@@ -41,7 +41,7 @@ func TestResolvePathsUsesCravvHomeWith0700(t *testing.T) {
 	}
 	want := Paths{
 		Home: home, Config: filepath.Join(home, "config.toml"), DB: filepath.Join(home, "store.db"),
-		Audit: filepath.Join(home, "audit.log"), Socket: filepath.Join(home, "daemon.sock"),
+		Audit: filepath.Join(home, "audit.log"), Socket: SocketPath(home),
 		Files: filepath.Join(home, "files"), Log: filepath.Join(home, "daemon.log"),
 	}
 	if p != want {

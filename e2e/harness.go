@@ -280,7 +280,7 @@ func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 	}
 	paths := config.Paths{
 		Home: dir, Config: filepath.Join(dir, "config.toml"), DB: filepath.Join(dir, "store.db"),
-		Audit: filepath.Join(dir, "audit.log"), Socket: filepath.Join(dir, "d.sock"),
+		Audit: filepath.Join(dir, "audit.log"), Socket: config.SocketPath(dir),
 		Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 	}
 	cfg := config.Config{DeviceName: name}

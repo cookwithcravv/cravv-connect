@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -35,7 +36,7 @@ func newDaemonFake(t *testing.T) *daemonFake {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	d := &daemonFake{t: t, srv: ipc.NewServer(ipc.Options{}), sock: filepath.Join(dir, "d.sock")}
+	d := &daemonFake{t: t, srv: ipc.NewServer(ipc.Options{}), sock: config.SocketPath(dir)}
 	d.srv.Register(ipc.MethodSessionRegister, ipc.Typed(func(_ context.Context, cs *ipc.ConnState, p ipc.SessionRegisterParams) (any, error) {
 		d.mu.Lock()
 		defer d.mu.Unlock()

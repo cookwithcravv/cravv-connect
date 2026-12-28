@@ -4,9 +4,10 @@ import (
 	"context"
 	"net"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/cookwithcravv/cravv-connect/internal/config"
 )
 
 // A Server may be served again while a previous Serve is still draining its
@@ -19,7 +20,7 @@ func TestServeAgainWhileDraining(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "d.sock")
+	sock := config.SocketPath(dir)
 	s := NewServer(Options{})
 
 	for round := 0; round < 20; round++ {

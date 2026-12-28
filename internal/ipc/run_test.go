@@ -6,10 +6,10 @@ import (
 	"errors"
 	"net"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 )
 
@@ -129,14 +129,14 @@ func TestConnectionsFromARunMustBindFirst(t *testing.T) {
 	}
 }
 
-// The peer PID of a real unix socket connection is the dialing process.
+// The peer PID of a real connection is the dialing process.
 func TestServeLearnsThePeerPID(t *testing.T) {
 	dir, err := os.MkdirTemp("", "ipcpid")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "s.sock")
+	path := config.SocketPath(dir)
 	ln, err := Listen(path)
 	if err != nil {
 		t.Fatal(err)

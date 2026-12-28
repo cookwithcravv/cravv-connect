@@ -70,7 +70,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	fd := &fakeDaemon{t: t, srv: ipc.NewServer(ipc.Options{}), sock: filepath.Join(dir, "d.sock"), home: dir}
+	fd := &fakeDaemon{t: t, srv: ipc.NewServer(ipc.Options{}), sock: config.SocketPath(dir), home: dir}
 	fd.handle(ipc.MethodAuthUnlock, ipc.GateAllowWhenKilled, func(cs *ipc.ConnState, p json.RawMessage) (any, error) {
 		var up ipc.UnlockParams
 		json.Unmarshal(p, &up)

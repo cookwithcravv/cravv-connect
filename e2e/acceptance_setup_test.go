@@ -195,7 +195,7 @@ func newFreshMachine(t *testing.T, r *Relay, name string) *freshMachine {
 		t: t, name: name, relay: r, home: home, prompt: &scriptPrompter{}, out: &syncBuffer{}, claude: &claudeCLI{home: home},
 		paths: config.Paths{
 			Home: state, Config: filepath.Join(state, "config.toml"), DB: filepath.Join(state, "store.db"),
-			Audit: filepath.Join(state, "audit.log"), Socket: filepath.Join(state, "d.sock"),
+			Audit: filepath.Join(state, "audit.log"), Socket: config.SocketPath(state),
 			Files: filepath.Join(state, "files"), Log: filepath.Join(state, "daemon.log"),
 		},
 	}
