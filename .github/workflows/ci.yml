@@ -1,11 +1,11 @@
 # Vet and test on every push to main and every pull request: the Go module
-# with cgo (PAM) on Linux and macOS, the no-cgo build, and the Cloudflare
-# relay's typecheck and tests.
+# with cgo (PAM) on Linux and macOS, the no-cgo build, the packages that
+# already work on Windows, and the Cloudflare relay's typecheck and tests.
 name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows-support]
   pull_request:
 
 permissions:
@@ -42,6 +42,34 @@ jobs:
       - name: govulncheck
         if: runner.os == 'Linux'
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
+
+  # internal/cli does not build for Windows yet, so the packages are listed.
+  windows:
+    runs-on: windows-2025
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: "0"
+      PACKAGES: ./internal/auth ./internal/hello ./internal/winrt ./internal/daemon ./cmd/cravv-winprobe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      # Also shows that .gitattributes keeps the line endings.
+      - name: gofmt
+        run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
+      - name: Vet
+        run: go vet $PACKAGES && GOARCH=arm64 go vet $PACKAGES
+      - name: Test
+        run: go test $PACKAGES -count=1 -v
+      - name: Build the probe
+        run: |
+          GOARCH=amd64 go build -trimpath -o /dev/null ./cmd/cravv-winprobe
+          GOARCH=arm64 go build -trimpath -o /dev/null ./cmd/cravv-winprobe
 
   relay-cf:
     runs-on: ubuntu-24.04

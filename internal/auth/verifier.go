@@ -30,6 +30,17 @@ func (f Fake) Verify(_, password string) error {
 	return core.ErrBadPassword
 }
 
+// ErrEmptyPassword is returned for an empty password by a verifier that
+// refuses it without asking the OS. It matches core.ErrBadPassword.
+var ErrEmptyPassword = fmt.Errorf("empty password: %w", core.ErrBadPassword)
+
+// SelfTestExempt marks a Verifier that must not get the random-password
+// SelfTest: the Windows one, where the test would be a failed logon that
+// counts toward the account's lockout policy. What the test guards against
+// (a check that accepts anything) is covered there by comparing the account
+// that logged on with the daemon's own.
+type SelfTestExempt interface{ SelfTestExempt() }
+
 // ErrUnavailable is returned by the verifier of a binary built without cgo.
 var ErrUnavailable = errors.New("password auth unavailable (built without cgo)")
 
@@ -40,8 +51,9 @@ func (unavailable) Verify(string, string) error { return ErrUnavailable }
 
 // ErrAccountRejected is returned when the password is correct but PAM's
 // account management refuses the account (expired, disabled, or a password
-// change is required). It is not a bad password and does not count toward
-// the lockout.
+// change is required). Windows also reports a locked account this way,
+// without saying whether the password was right. It is not a bad password
+// and does not count toward the lockout.
 var ErrAccountRejected = errors.New("account expired, disabled or not permitted")
 
 // ErrServiceNotAllowed is returned (wrapped, together with ErrUnavailable)
@@ -53,9 +65,11 @@ var ErrServiceNotAllowed = errors.New("pam service not allowed")
 
 // allowedPAMServices lists the PAM services NewPAM accepts, per OS.
 // "passwd" is deliberately absent: it is the password-change stack.
+// Windows has no PAM: "windows" names its one password check, LogonUserW.
 var allowedPAMServices = map[string][]string{
-	"darwin": {"chkpasswd", "checkpw"},
-	"linux":  {"login", "system-auth"},
+	"darwin":  {"chkpasswd", "checkpw"},
+	"linux":   {"login", "system-auth"},
+	"windows": {"windows"},
 }
 
 // AllowedPAMServices returns the PAM services allowed on this OS.
@@ -97,16 +111,20 @@ type refused struct{ err error }
 func (r refused) Verify(string, string) error { return r.err }
 
 // DefaultPAMService is the PAM service used when config.toml sets none:
-// "chkpasswd" on macOS, "login" elsewhere.
+// "chkpasswd" on macOS, "windows" on Windows, "login" elsewhere.
 func DefaultPAMService() string {
-	if runtime.GOOS == "darwin" {
+	switch runtime.GOOS {
+	case "darwin":
 		return "chkpasswd"
+	case "windows":
+		return "windows"
+	default:
+		return "login"
 	}
-	return "login"
 }
 
-// DefaultVerifier returns the PAM verifier for DefaultPAMService, or the
-// always-failing verifier when built without cgo.
+// DefaultVerifier returns the verifier for DefaultPAMService, or the
+// always-failing verifier when PAM is needed but was built without cgo.
 func DefaultVerifier() Verifier { return NewPAM(DefaultPAMService()) }
 
 // CurrentUsername returns the login name of the user running the daemon;

@@ -158,3 +158,50 @@ func TestCIFormatsAllGoFiles(t *testing.T) {
 		t.Errorf("ci.yml lacks %s", want)
 	}
 }
+
+// CI runs on Windows too, for the packages that build there, and on the
+// branch the Windows work happens on. The probe builds for both processors.
+func TestCIWindowsJob(t *testing.T) {
+	b, err := os.ReadFile("../../.github/workflows/ci.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := string(b)
+	if want := "branches: [main, windows-support]"; !strings.Contains(wf, want) {
+		t.Errorf("ci.yml lacks %s", want)
+	}
+	_, job, ok := strings.Cut(wf, "\n  windows:\n")
+	if !ok {
+		t.Fatal("ci.yml has no windows job")
+	}
+	job, _, _ = strings.Cut(job, "\n  relay-cf:\n")
+	for _, want := range []string{
+		"runs-on: windows-2025",
+		"shell: bash",
+		// The release binaries are built without cgo on Windows.
+		`CGO_ENABLED: "0"`,
+		"./internal/auth ./internal/hello ./internal/winrt",
+		`run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"`,
+		"go vet $PACKAGES",
+		"go test $PACKAGES",
+		"GOARCH=amd64 go build",
+		"GOARCH=arm64 go build",
+		"./cmd/cravv-winprobe",
+	} {
+		if !strings.Contains(job, want) {
+			t.Errorf("the windows job lacks %s", want)
+		}
+	}
+}
+
+// Git for Windows checks text out with CRLF by default, which gofmt reports
+// as unformatted and which changes files that tests compare byte for byte.
+func TestGitKeepsLFLineEndings(t *testing.T) {
+	b, err := os.ReadFile("../../.gitattributes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "* text=auto eol=lf\n") {
+		t.Error(".gitattributes does not keep text files LF")
+	}
+}

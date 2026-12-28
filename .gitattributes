@@ -1,0 +1,3 @@
+# Go files must have LF for gofmt, and several tests compare files byte for
+# byte. Git for Windows would otherwise check them out with CRLF.
+* text=auto eol=lf

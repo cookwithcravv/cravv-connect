@@ -47,11 +47,15 @@ var (
 	ErrNoDesktop  = errors.New("this machine cannot show desktop notifications")
 )
 
-// DesktopAvailable reports whether n can show a notification to the human.
-// A notifier says so by implementing Available; any other non-nil notifier
-// is assumed to work.
+// DesktopAvailable reports whether n can show a confirmation code to the
+// human, and to nobody else. A notifier says it shows nothing by implementing
+// Available, and that others could read what it shows by implementing
+// CarriesCodes; any other non-nil notifier is assumed to work.
 func DesktopAvailable(n DesktopNotifier) bool {
 	if n == nil {
+		return false
+	}
+	if c, ok := n.(interface{ CarriesCodes() bool }); ok && !c.CarriesCodes() {
 		return false
 	}
 	if a, ok := n.(interface{ Available() bool }); ok {

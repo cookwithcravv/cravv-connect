@@ -42,7 +42,7 @@ type Options struct {
 	Clock    core.Clock      // default core.SystemClock
 	Verifier auth.Verifier   // default auth.NewPAM(Config.PAMService or auth.DefaultPAMService())
 	Relay    RelayFactory    // default relayclient.New(Config.RelayURL); nil when no URL
-	Desktop  DesktopNotifier // default NewDesktopNotifier()
+	Desktop  DesktopNotifier // default NewDesktopNotifier(Log)
 	Log      *slog.Logger    // default discard
 
 	Username         string                                           // for the password Guard; default auth.CurrentUsername()
@@ -183,7 +183,7 @@ func normalize(o *Options) error {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
 	if o.Desktop == nil {
-		o.Desktop = NewDesktopNotifier()
+		o.Desktop = NewDesktopNotifier(o.Log)
 	}
 	if o.Verifier == nil {
 		svc := o.Config.PAMService
