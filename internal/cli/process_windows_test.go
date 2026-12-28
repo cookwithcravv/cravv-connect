@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -111,6 +112,9 @@ func TestDetachedProcessOutlivesParent(t *testing.T) {
 			parent := helperCmd(dir, "parent")
 			var out strings.Builder
 			parent.Stdout, parent.Stderr = &out, &out
+			// The parent ends on its own after 30 seconds at most. This bounds
+			// the wait for its output after that.
+			parent.WaitDelay = 5 * time.Second
 			if err := parent.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -128,8 +132,16 @@ func TestDetachedProcessOutlivesParent(t *testing.T) {
 				}
 			}
 			touch(t, filepath.Join(dir, "go"))
-			if err := parent.Wait(); err != nil {
+			err := parent.Wait()
+			if errors.Is(err, exec.ErrWaitDelay) {
+				t.Fatal("the detached process holds the parent's output open: it inherited a pipe")
+			}
+			if err != nil {
 				t.Fatalf("parent: %v\n%s", err, out.String())
+			}
+			// The other cases may run in a job of the test runner's.
+			if !c.survives && !strings.Contains(out.String(), jobNotice) {
+				t.Errorf("no notice that the job may end the process: %q", out.String())
 			}
 			b, err := os.ReadFile(filepath.Join(dir, "pid"))
 			if err != nil {

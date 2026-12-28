@@ -3,8 +3,10 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"syscall"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -33,11 +35,32 @@ func startDetached(cmd *exec.Cmd) (*exec.Cmd, error) {
 	}
 	cmd.SysProcAttr.CreationFlags |= windows.CREATE_BREAKAWAY_FROM_JOB
 	err := cmd.Start()
-	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		return cmd, err
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		detach(inJob)
+		cmd, err = inJob, inJob.Start()
 	}
-	detach(inJob)
-	return inJob, inJob.Start()
+	// Leaving one job can still leave the process in one around it.
+	if err == nil && inAnyJob(cmd.Process.Pid) {
+		fmt.Fprintln(os.Stderr, jobNotice)
+	}
+	return cmd, err
+}
+
+// jobNotice does not say "will": not every job ends its processes.
+const jobNotice = "Note: the background process may stop when this terminal or agent closes."
+
+var procIsProcessInJob = windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
+
+// inAnyJob reports whether the process with this pid runs in a job.
+func inAnyJob(pid int) bool {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(h)
+	var in int32
+	ok, _, _ := procIsProcessInJob.Call(uintptr(h), 0, uintptr(unsafe.Pointer(&in)))
+	return ok != 0 && in != 0
 }
 
 // processGone reports whether the process with this pid has exited. When
