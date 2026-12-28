@@ -1,0 +1,34 @@
+# Temporary: what makes Windows PowerShell fast after its first command.
+name: diag
+on:
+  push:
+    branches: [windows-support]
+permissions:
+  contents: read
+jobs:
+  list:
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [short, long, import]
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    steps:
+      - shell: pwsh
+        env:
+          HOW: ${{ matrix.how }}
+        run: |
+          function Show([string]$what) {
+            $files = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\Windows\PowerShell" -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name)=$($_.Length)" }
+            $ms = [int](Measure-Command { powershell.exe -NoProfile -Command 'Write-Host x' }).TotalMilliseconds
+            "$what | $ms ms | files: $files"
+          }
+          "ngen busy: $(@(Get-Process mscorsvw, ngen* -ErrorAction SilentlyContinue).Count)"
+          Show 'first'; Show 'second'; Show 'third'
+          if ($env:HOW -eq 'import') {
+            foreach ($i in 1..3) { "import first | $([int](Measure-Command { powershell.exe -NoProfile -Command 'Import-Module Microsoft.PowerShell.Utility; Write-Host x' }).TotalMilliseconds) ms" }
+          }
+          $wait = @{ short = 0; long = 30; import = 0 }[$env:HOW]
+          "stay open $wait s: $([int](Measure-Command { powershell.exe -NoProfile -Command "`$null = Get-Command Invoke-RestMethod; Start-Sleep $wait" }).TotalMilliseconds) ms"
+          foreach ($i in 1..6) { Show "after #$i" }
+          "ngen busy: $(@(Get-Process mscorsvw, ngen* -ErrorAction SilentlyContinue).Count)"
