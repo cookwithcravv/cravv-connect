@@ -16,6 +16,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 )
 
@@ -121,8 +122,9 @@ func TestPipeNormalClientElevatedServer(t *testing.T) {
 	}
 }
 
-// The other way round Windows may keep the daemon from reading the client's
-// user. The daemon then refuses, and the client says why.
+// The other way round works as well on Windows Server 2025. Where Windows
+// keeps the daemon from reading the user of an elevated process, the daemon
+// refuses and the client must say why; it must never look like no daemon.
 func TestPipeElevatedClientNormalServer(t *testing.T) {
 	path := pipePathFor(t)
 	cmd := rightsHelper(t, "server", path)
@@ -145,8 +147,12 @@ func TestPipeElevatedClientNormalServer(t *testing.T) {
 		ready = strings.TrimSpace(sc.Text()) == "ready"
 	}
 	var first, second error
-	reachable := false
+	reachable, moreRights := false, false
 	if ready {
+		if c, err := dial(context.Background(), path); err == nil {
+			moreRights = c.(*clientPipe).moreRights
+			c.Close()
+		}
 		first, second = ping(path), ping(path)
 		reachable = Reachable(path)
 	}
@@ -158,11 +164,63 @@ func TestPipeElevatedClientNormalServer(t *testing.T) {
 		t.Fatal("the daemon without administrator rights did not run")
 	}
 	for _, err := range []error{first, second} {
-		if !errors.Is(err, ErrOtherRights) {
-			t.Fatalf("ping = %v, want ErrOtherRights", err)
+		if err != nil && !errors.Is(err, ErrOtherRights) {
+			t.Fatalf("ping = %v, want an answer or ErrOtherRights", err)
 		}
+	}
+	if !moreRights {
+		t.Fatal("the client does not know that it has more rights than the daemon")
 	}
 	if !reachable {
 		t.Fatal("the running daemon counts as not reachable")
+	}
+}
+
+// ErrOtherRights is only for a client with more rights that the daemon closed
+// without an answer.
+func TestPipeRefusalSaysWhy(t *testing.T) {
+	for _, c := range []struct {
+		name                 string
+		moreRights, answered bool
+		want                 error
+	}{
+		{"more rights, no answer", true, false, ErrOtherRights},
+		{"more rights, served before", true, true, ErrClosed},
+		{"same rights", false, false, ErrClosed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := pipePathFor(t)
+			ln, err := Listen(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { pingServer(io.Discard).Serve(ctx, ln); close(done) }()
+			defer func() { cancel(); <-done }()
+			if !c.answered {
+				pretendToBe(t, otherSID(t)) // the daemon refuses every client
+			}
+			conn, err := winio.DialPipeContext(ctx, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cl := NewClient(&clientPipe{Conn: conn, moreRights: c.moreRights})
+			defer cl.Close()
+			callCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+			defer stop()
+			err = cl.Call(callCtx, "ping", nil, nil)
+			if c.answered {
+				if err != nil {
+					t.Fatal(err)
+				}
+				cancel() // the daemon stops
+				<-cl.Done()
+				err = cl.Call(callCtx, "ping", nil, nil)
+			}
+			if !errors.Is(err, c.want) {
+				t.Fatalf("Call = %v, want %v", err, c.want)
+			}
+		})
 	}
 }
