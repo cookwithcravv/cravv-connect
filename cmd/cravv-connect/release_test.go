@@ -19,26 +19,47 @@ func releaseWorkflow(t *testing.T) string {
 	return string(b)
 }
 
-// The release workflow builds the four platforms on native runners, the
-// relay and conformance tools without cgo, and archives named the way
-// scripts/install.sh expects.
+// The release workflow builds the six platforms on native runners, the relay
+// and conformance tools (and everything on Windows) without cgo, and archives
+// named the way scripts/install.sh and scripts/install.ps1 expect.
 func TestReleaseWorkflowShape(t *testing.T) {
 	wf := releaseWorkflow(t)
 	for _, want := range []string{
-		"{ runner: macos-14, goos: darwin, goarch: arm64 }",
+		"{ runner: macos-15, goos: darwin, goarch: arm64 }",
 		"{ runner: macos-15-intel, goos: darwin, goarch: amd64 }",
+		// cgo binaries need the macOS they were built on unless told otherwise:
+		// these are the versions v0.2.2 needed, checked on the binary. A cached
+		// object could have been compiled for a newer one.
+		"MACOSX_DEPLOYMENT_TARGET: ${{ matrix.goarch == 'arm64' && '14.0' || '15.0' }}",
+		`test "$(otool -l "dist/$name/cravv-connect" | awk '$1 == "minos" {print $2}')" = "$MACOSX_DEPLOYMENT_TARGET"`,
+		"          cache: false\n",
 		// Linux builds link glibc through cgo: the oldest runner keeps the
 		// requirement at glibc 2.35 (Ubuntu 22.04, Debian 12).
 		"{ runner: ubuntu-22.04, goos: linux, goarch: amd64 }",
 		"{ runner: ubuntu-22.04-arm, goos: linux, goarch: arm64 }",
+		"{ runner: windows-2025, goos: windows, goarch: amd64 }",
+		"{ runner: windows-11-arm, goos: windows, goarch: arm64 }",
 		`test "$(printf '%s\n' "$need" 2.35 | sort -V | tail -n 1)" = 2.35`,
 		"libpam0g-dev",
-		`CGO_ENABLED=1 go build`,
-		`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "dist/$name/cravv-relay" ./cmd/cravv-relay`,
-		`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "dist/$name/cravv-conformance" ./cmd/cravv-conformance`,
+		// The steps are bash scripts, on Windows too.
+		"    defaults:\n      run:\n        shell: bash\n",
+		// cgo for PAM, except on Windows, where the tests run without it too.
+		"CGO_ENABLED: ${{ matrix.goos == 'windows' && '0' || '1' }}",
+		`if [ "$GOOS" = windows ]; then exe=.exe cgo=0; else exe="" cgo=1; fi`,
+		`CGO_ENABLED=$cgo go build`,
+		`-o "dist/$name/cravv-connect$exe" ./cmd/cravv-connect`,
+		// The launcher that starts the daemon at sign-in has no console window.
+		`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H=windowsgui" -o "dist/$name/cravv-connect-background.exe" ./cmd/cravv-connect-background`,
+		`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "dist/$name/cravv-relay$exe" ./cmd/cravv-relay`,
+		`CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "dist/$name/cravv-conformance$exe" ./cmd/cravv-conformance`,
 		`name="cravv-connect_${version}_${GOOS}_${GOARCH}"`,
 		`version="${TAG#v}"`,
-		`sha256sum *.tar.gz > SHA256SUMS`,
+		`tar -C dist -czf "dist/$name.tar.gz" "$name"`,
+		`Compress-Archive -Path "dist/$env:name" -DestinationPath "dist/$env:name.zip"`,
+		"          path: |\n            dist/*.tar.gz\n            dist/*.zip\n",
+		`test "$(ls *.tar.gz *.zip | wc -l)" -eq 6`,
+		`sha256sum *.tar.gz *.zip > SHA256SUMS`,
+		`gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS `,
 		`tags: ["v*"]`,
 		// MIT for our code, and the notices our dependencies' licenses ask for.
 		`cp README.md LICENSE THIRD_PARTY_LICENSES "dist/$name/"`,
@@ -60,6 +81,9 @@ func TestReleaseWorkflowStampsTheVersion(t *testing.T) {
 		t.Fatal("release.yml does not stamp the version with -X <variable>=${TAG}")
 	}
 	bin := filepath.Join(t.TempDir(), "cravv-connect")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.Command("go", "build", "-ldflags", "-X "+m[1]+"=v9.9.9-test", "-o", bin, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -92,7 +116,7 @@ func TestReleaseWorkflowAttests(t *testing.T) {
 		"      attestations: write\n",
 		"      contents: write\n",
 		"uses: actions/attest-build-provenance@",
-		"subject-path: dist/*.tar.gz",
+		"          subject-path: |\n            dist/*.tar.gz\n            dist/*.zip\n",
 	} {
 		if !strings.Contains(publish, want) {
 			t.Errorf("publish job lacks %q", want)
