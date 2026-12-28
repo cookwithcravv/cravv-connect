@@ -21,4 +21,5 @@
 </body>
 </html>
 {{end}}
-{{define "password"}}<label class="password">Login password <input type="password" name="password" autocomplete="off" data-lpignore="true" required></label>{{end}}
+{{define "password"}}<label class="password">Login password <input type="password" name="password" autocomplete="off" data-lpignore="true" required></label>{{if .}}
+<button type="submit" name="approve_with" value="hello" class="secondary" formnovalidate>Approve with Windows Hello</button>{{end}}{{end}}

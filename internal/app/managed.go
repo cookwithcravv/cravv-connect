@@ -17,6 +17,7 @@ func init() {
 		kind string
 	}{
 		{daemon.ErrBadOffer, ipc.KindBadRequest},
+		{daemon.ErrNoManagedSessions, ipc.KindBadRequest},
 		{daemon.ErrBadFolder, ipc.KindBadRequest},
 		{daemon.ErrShellNotConfirmed, ipc.KindBadRequest},
 		{store.ErrOfferLabelTaken, ipc.KindBadRequest},

@@ -25,6 +25,7 @@ type DaemonStatus struct {
 	PendingApprovals int
 	Errors           []string
 	LastSeen         map[core.MachineID]time.Time // when each peer was last heard from since the daemon started
+	Approval         []string                     // how a person can approve things here, best first; nil where there is only the password
 }
 
 // OutboxCounter counts undelivered outbox items. Implemented by store.OutboxStore.
@@ -47,6 +48,29 @@ type StatusDeps struct {
 	Tasks      *TaskService
 	Activity   *PeerActivity
 	Errors     []func() []string // each source reports current problems
+	Approval   func() []string   // see DaemonStatus.Approval; may be nil
+}
+
+// Values of DaemonStatus.Approval.
+const (
+	ApprovalHello    = "hello"
+	ApprovalPassword = "password"
+)
+
+// approvalMethods is DaemonStatus.Approval on goos. Outside Windows the
+// password is the only way, as it always was, and status does not mention it.
+func approvalMethods(goos string, hello, password bool) []string {
+	if goos != "windows" && !hello {
+		return nil
+	}
+	out := []string{}
+	if hello {
+		out = append(out, ApprovalHello)
+	}
+	if password {
+		out = append(out, ApprovalPassword)
+	}
+	return out
 }
 
 // StatusService assembles DaemonStatus. It works while the kill switch is on.
@@ -93,6 +117,9 @@ func (s *StatusService) Status(ctx context.Context) (DaemonStatus, error) {
 	}
 	if st.PendingApprovals, err = s.d.Tasks.PendingApprovals(ctx); err != nil {
 		return st, err
+	}
+	if s.d.Approval != nil {
+		st.Approval = s.d.Approval()
 	}
 	for _, src := range s.d.Errors {
 		st.Errors = append(st.Errors, src()...)

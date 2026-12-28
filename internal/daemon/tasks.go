@@ -714,6 +714,23 @@ func (s *TaskService) PendingApprovals(ctx context.Context) (int, error) {
 	return len(ts), err
 }
 
+// Held returns the task Decide would decide on, and its link. It fails when
+// there is nothing to decide.
+func (s *TaskService) Held(ctx context.Context, id string) (store.Task, store.Link, error) {
+	t, err := s.heldTask(ctx, id)
+	if err != nil {
+		return t, store.Link{}, err
+	}
+	if t.Direction != store.TaskInbound || t.State != core.TaskAwaitingApproval {
+		return t, store.Link{}, fmt.Errorf("task %s is not waiting for a decision: %w", id, core.ErrBadTransition)
+	}
+	l, err := s.d.Lookup.GetLink(ctx, t.Peer, t.LinkID)
+	if err != nil {
+		return t, l, fmt.Errorf("task %s: %w", id, core.ErrLinkClosed)
+	}
+	return t, l, nil
+}
+
 // Decide approves (queued, delivered to the session) or denies (rejected) a
 // held task. Approving is a human decision: it needs AuthChat (Phase 2) or
 // AuthPassword (the CLI), otherwise core.ErrAuthRequired. Denying needs none.

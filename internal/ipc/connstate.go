@@ -21,10 +21,12 @@ type ConnState struct {
 	projectDir    string
 	shared        string
 	unlockedUntil time.Time
-	run           bool     // the shared session is a managed run's (run token)
-	runFolder     string   // that managed session's folder
-	fromRun       bool     // the peer process is inside a managed run
-	closers       []func() // run when the connection ends
+	run           bool        // the shared session is a managed run's (run token)
+	runFolder     string      // that managed session's folder
+	fromRun       bool        // the peer process is inside a managed run
+	closers       []func()    // run when the connection ends
+	grants        []grant     // approved calls not made yet
+	allowed       []allowance // follow-ups of approved calls
 }
 
 // connIDs numbers connections; an ID is never reused within a process.

@@ -22,6 +22,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/install"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/relayproto"
@@ -239,7 +240,7 @@ func (m *freshMachine) Install(_ context.Context, bin string) error {
 	desk := &Desktop{}
 	opts := daemon.Options{
 		Paths: m.paths, Config: cfg, Version: cli.BuildVersion(), Clock: core.SystemClock{}, Relay: rc,
-		Verifier: auth.Fake{Password: Password}, Desktop: desk, Username: "tester",
+		Verifier: auth.Fake{Password: Password}, Desktop: desk, Username: "tester", Hello: hello.Off{},
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore {
 			return daemon.SettingsIdentityStore{Settings: s}
 		},

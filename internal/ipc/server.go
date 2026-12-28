@@ -44,7 +44,10 @@ type Server struct {
 	runPeer atomic.Pointer[func(pid int) bool]
 	mu      sync.RWMutex
 	methods map[string]method
-	active  atomic.Int64 // requests running on all connections
+	// approvable makes an empty params value of each method whose calls can
+	// be approved one at a time (grant.go).
+	approvable map[string]func() any
+	active     atomic.Int64 // requests running on all connections
 }
 
 // NewServer returns a Server with no methods registered.
@@ -55,7 +58,7 @@ func NewServer(opts Options) *Server {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Server{opts: opts, methods: map[string]method{}}
+	return &Server{opts: opts, methods: map[string]method{}, approvable: map[string]func() any{}}
 }
 
 // SetRunPeer installs the check that tells whether a process is inside a
@@ -328,11 +331,16 @@ func (s *Server) dispatch(ctx context.Context, cs *ConnState, req Request) (resp
 		resp.Error = toWire(ErrRunUnbound)
 		return resp
 	}
-	if err := s.checkGate(cs, m.gate); err != nil {
+	ctx, params, err := s.authorize(ctx, cs, req.Method, req.Params)
+	if err != nil {
 		resp.Error = toWire(err)
 		return resp
 	}
-	result, err := m.h(ctx, cs, req.Params)
+	if err := s.checkGate(ctx, cs, m.gate); err != nil {
+		resp.Error = toWire(err)
+		return resp
+	}
+	result, err := m.h(ctx, cs, params)
 	if err != nil {
 		resp.Error = toWire(err)
 		return resp
@@ -349,8 +357,9 @@ func (s *Server) dispatch(ctx context.Context, cs *ConnState, req Request) (resp
 	return resp
 }
 
-// checkGate enforces, in order: kill switch, session, shared session, unlock.
-func (s *Server) checkGate(cs *ConnState, g Gate) error {
+// checkGate enforces, in order: kill switch, session, shared session, unlock
+// (the password window, or an approval of this very request).
+func (s *Server) checkGate(ctx context.Context, cs *ConnState, g Gate) error {
 	if g&GateAllowWhenKilled == 0 && s.opts.Killed != nil && s.opts.Killed() {
 		return core.ErrKilled
 	}
@@ -367,7 +376,7 @@ func (s *Server) checkGate(cs *ConnState, g Gate) error {
 			}
 		}
 	}
-	if g&GateUnlock != 0 && !cs.Unlocked() {
+	if g&GateUnlock != 0 && !Authorized(ctx, cs) {
 		return core.ErrAuthRequired
 	}
 	return nil

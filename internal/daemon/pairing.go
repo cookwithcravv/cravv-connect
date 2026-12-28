@@ -236,6 +236,23 @@ func (s *PairingService) Await(ctx context.Context, pendingID string) (Proposal,
 	return p.proposal, nil
 }
 
+// Proposal returns the machine a finished exchange found, without waiting.
+func (s *PairingService) Proposal(pendingID string) (Proposal, error) {
+	p, err := s.lookup(pendingID)
+	if err != nil {
+		return Proposal{}, err
+	}
+	select {
+	case <-p.done:
+	default:
+		return Proposal{}, ErrPairingInProgress
+	}
+	if s.expired(p) {
+		return Proposal{}, ErrPairingExpired
+	}
+	return p.proposal, p.err
+}
+
 // Join runs the joiner side for a bind code. It needs no mailbox: the invite that lets this
 // machine register arrives in the creator's payload and is used by Finalize.
 func (s *PairingService) Join(ctx context.Context, code string, unlocked bool) (Proposal, error) {

@@ -21,13 +21,14 @@ import (
 func TestGuardLockoutSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
 	d := d2NewDaemon(t, dir, &d2Relay{})
-	for i := 0; i < core.LockoutFailures; i++ {
+	fails, _ := auth.Limits()
+	for i := 0; i < fails; i++ {
 		if err := d.Guard().Check("wrong"); !errors.Is(err, core.ErrBadPassword) {
 			t.Fatalf("attempt %d err = %v, want ErrBadPassword", i+1, err)
 		}
 	}
 	if err := d.Guard().Check("pw"); !errors.Is(err, core.ErrLocked) {
-		t.Fatalf("after %d failures err = %v, want ErrLocked", core.LockoutFailures, err)
+		t.Fatalf("after %d failures err = %v, want ErrLocked", fails, err)
 	}
 	d.Close()
 

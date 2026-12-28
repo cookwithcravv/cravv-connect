@@ -25,6 +25,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/relayserver"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
@@ -212,6 +213,8 @@ type NodeOptions struct {
 	Clock core.Clock
 	// Headless nodes cannot show desktop notifications.
 	Headless bool
+	// Hello answers Windows Hello prompts (nil: never available).
+	Hello hello.Asker
 }
 
 // Desktop records the node's desktop notifications, where the human reads
@@ -291,6 +294,9 @@ func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 		t.Fatal(err)
 	}
 	desk := &Desktop{Headless: o.Headless}
+	if o.Hello == nil {
+		o.Hello = hello.Off{}
+	}
 	opts := daemon.Options{
 		Paths:    paths,
 		Config:   cfg,
@@ -298,6 +304,7 @@ func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 		Clock:    clock,
 		Verifier: auth.Fake{Password: Password},
 		Desktop:  desk,
+		Hello:    o.Hello,
 		Username: "tester",
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore {
 			return daemon.SettingsIdentityStore{Settings: s}

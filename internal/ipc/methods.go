@@ -313,6 +313,9 @@ type StatusResult struct {
 	InboxUnread      int        `json:"inbox_unread"`
 	PendingApprovals int        `json:"pending_approvals"`
 	Errors           []string   `json:"errors,omitempty"`
+	// Approval is how a person can approve things on this machine, best
+	// first: hello, password. Left out where the password is the only way.
+	Approval []string `json:"approval,omitempty"`
 }
 
 // SessionShareParams shares the chat on this connection. Visibility is

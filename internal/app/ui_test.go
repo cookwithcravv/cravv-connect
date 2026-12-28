@@ -17,6 +17,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 )
@@ -35,7 +36,7 @@ func uiDaemon(t *testing.T) (dir string, dial func() *ipc.Client) {
 		Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 	}
 	d, err := daemon.New(daemon.Options{
-		Paths: paths, Config: config.Config{DeviceName: "test-mac"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester",
+		Paths: paths, Config: config.Config{DeviceName: "test-mac"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester", Hello: hello.Off{},
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore { return daemon.SettingsIdentityStore{Settings: s} },
 	})
 	if err != nil {
@@ -106,7 +107,7 @@ func TestServeStopsTheWebUI(t *testing.T) {
 		Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 	}
 	d, err := daemon.New(daemon.Options{
-		Paths: paths, Config: config.Config{DeviceName: "serve-ui"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester",
+		Paths: paths, Config: config.Config{DeviceName: "serve-ui"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester", Hello: hello.Off{},
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore { return daemon.SettingsIdentityStore{Settings: s} },
 	})
 	if err != nil {

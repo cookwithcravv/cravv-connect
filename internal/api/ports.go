@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/audit"
@@ -132,6 +133,9 @@ type ControlPort interface {
 	Kill(ctx context.Context) error
 	Resume(ctx context.Context, unlocked bool) error
 	AddAllowPath(ctx context.Context, dir string, unlocked bool) error
+	// AddResolvedAllowPath stores exactly dir, a folder approved by its
+	// resolved path, and refuses it when it leads elsewhere by now.
+	AddResolvedAllowPath(ctx context.Context, dir string, unlocked bool) error
 	// ResetIdentity returns the aliases of the peers that were not told.
 	ResetIdentity(ctx context.Context, unlocked bool) (untold []string, err error)
 }
@@ -166,6 +170,28 @@ type AuthPort interface {
 	Check(password string) error
 }
 
+// Approval is what a person is asked about one call. Text is the prompt,
+// built by the daemon. Params are the call's canonical params with every
+// name and path in them replaced by what it stands for right now, where the
+// method accepts that; an approved call runs with them.
+type Approval struct {
+	Text   string
+	Params json.RawMessage
+}
+
+// ApprovalPort asks the person at this machine to approve one call.
+type ApprovalPort interface {
+	Available() bool
+	// Describe says what the call would do. It refuses a method that cannot
+	// be approved and a call whose prompt would hide something.
+	Describe(ctx context.Context, method string, canonical json.RawMessage) (Approval, error)
+	// Start shows text and a number; onApprove runs if the person approves.
+	Start(conn uint64, method, text string, onApprove func() error) (id, number string, err error)
+	Wait(ctx context.Context, conn uint64, id string) error
+	// ConnClosed withdraws the prompt of a connection that ended.
+	ConnClosed(conn uint64)
+}
+
 // Ports aggregates every port the API needs.
 type Ports struct {
 	Sessions  SessionPort
@@ -184,6 +210,8 @@ type Ports struct {
 	Audit     AuditPort
 	Hook      HookPort
 	Auth      AuthPort
+	// Approval is optional: nil means one-shot approvals are not available.
+	Approval ApprovalPort
 	// Lifecycle is optional: nil means daemon.shutdown is not supported.
 	Lifecycle LifecyclePort
 }

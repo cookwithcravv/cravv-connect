@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,21 +53,58 @@ func (a *AllowPaths) Add(ctx context.Context, dir string, unlocked bool) error {
 	if !unlocked {
 		return core.ErrAuthRequired
 	}
-	abs, err := filepath.Abs(dir)
+	real, err := a.Resolve(dir)
 	if err != nil {
 		return err
 	}
-	real, err := filepath.EvalSymlinks(abs)
+	return a.store(ctx, real)
+}
+
+// AddResolved is Add for a folder a person approved by its resolved path:
+// it stores exactly dir, and refuses one that leads somewhere else by now.
+func (a *AllowPaths) AddResolved(ctx context.Context, dir string, unlocked bool) error {
+	if !unlocked {
+		return core.ErrAuthRequired
+	}
+	real, err := a.Resolve(dir)
 	if err != nil {
 		return err
+	}
+	if real != dir {
+		return fmt.Errorf("%w: %s now leads to %s", ErrFolderMoved, dir, real)
+	}
+	return a.store(ctx, dir)
+}
+
+// ErrFolderMoved: the folder is no longer the one that was approved.
+var ErrFolderMoved = errors.New("the folder changed after it was approved")
+
+// Resolve returns the folder dir leads to, with every link followed.
+func (a *AllowPaths) Resolve(dir string) (string, error) {
+	real, err := resolveFolder(dir)
+	if err != nil {
+		return "", err
 	}
 	fi, err := os.Stat(real)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !fi.IsDir() {
-		return fmt.Errorf("%s is not a directory", real)
+		return "", fmt.Errorf("%s is not a directory", real)
 	}
+	return real, nil
+}
+
+// resolveFolder is the one place that decides where a folder leads.
+func resolveFolder(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+func (a *AllowPaths) store(ctx context.Context, real string) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	roots, err := a.List(ctx)

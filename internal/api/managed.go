@@ -104,7 +104,7 @@ func (m managedHandlers) offersSet(ctx context.Context, cs *ipc.ConnState, p ipc
 	if err := absPath("folder", p.Folder); err != nil {
 		return nil, err
 	}
-	return m.p.Offers.Set(ctx, p, cs.Unlocked())
+	return m.p.Offers.Set(ctx, p, ipc.Authorized(ctx, cs))
 }
 
 func (m managedHandlers) offersRemove(ctx context.Context, cs *ipc.ConnState, p ipc.OfferRemoveParams) (any, error) {
@@ -117,7 +117,7 @@ func (m managedHandlers) offersRemove(ctx context.Context, cs *ipc.ConnState, p 
 	if err := required("label", p.Label); err != nil {
 		return nil, err
 	}
-	return nil, m.p.Offers.Remove(ctx, p.Machine, p.Label, cs.Unlocked())
+	return nil, m.p.Offers.Remove(ctx, p.Machine, p.Label, ipc.Authorized(ctx, cs))
 }
 
 func (m managedHandlers) managedList(ctx context.Context, cs *ipc.ConnState, _ ipc.Empty) (any, error) {

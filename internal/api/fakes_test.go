@@ -30,6 +30,7 @@ type world struct {
 	notice       string
 	pending      int
 	lw           *linkWorld
+	ap           *fApproval
 }
 
 func newWorld() *world {
@@ -39,6 +40,7 @@ func newWorld() *world {
 		files:        map[string]store.FileRecord{},
 		disconnected: make(chan string, 4),
 		lw:           newLinkWorld(),
+		ap:           &fApproval{},
 	}
 }
 
@@ -46,7 +48,7 @@ func (w *world) ports() Ports {
 	return Ports{
 		Sessions: fSessions{w}, Shared: fShared{w.lw}, Discovery: fDiscovery{w.lw}, Links: fLinks{w.lw}, Review: fReview{w.lw}, Chat: fChat{w}, Inbox: fInbox{w}, Tasks: fTasks{w}, Files: fFiles{w},
 		Peers: fPeers{w}, Pairing: fPairing{w}, Control: fControl{w}, Status: fStatus{w},
-		Audit: fAudit{w}, Hook: fHook{w}, Auth: fAuth{w},
+		Audit: fAudit{w}, Hook: fHook{w}, Auth: fAuth{w}, Approval: w.ap,
 	}
 }
 
@@ -266,6 +268,13 @@ func (f fControl) AddAllowPath(_ context.Context, d string, unlocked bool) error
 		return core.ErrAuthRequired
 	}
 	f.record("allow " + d)
+	return nil
+}
+func (f fControl) AddResolvedAllowPath(_ context.Context, d string, unlocked bool) error {
+	if !unlocked {
+		return core.ErrAuthRequired
+	}
+	f.record("allow exactly " + d)
 	return nil
 }
 func (f fControl) ResetIdentity(_ context.Context, unlocked bool) ([]string, error) {

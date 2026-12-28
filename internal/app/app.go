@@ -25,7 +25,7 @@ func Ports(d *daemon.Daemon) api.Ports {
 	return api.Ports{
 		Sessions: sessions{d}, Shared: shared{d}, Discovery: discovery{d}, Links: links{d}, Review: review{d}, Chat: chat{d}, Inbox: inbox{d}, Tasks: tasks{d}, Files: files{d},
 		Peers: peers{d}, Pairing: pairing{d}, Control: control{d}, Status: status{d},
-		Audit: auditReader{d}, Hook: hook{d}, Auth: guard{d},
+		Audit: auditReader{d}, Hook: hook{d}, Auth: guard{d}, Approval: approvals{d},
 	}
 }
 
@@ -201,6 +201,10 @@ func (a control) AddAllowPath(ctx context.Context, dir string, unlocked bool) er
 	return a.d.AllowPaths().Add(ctx, dir, unlocked)
 }
 
+func (a control) AddResolvedAllowPath(ctx context.Context, dir string, unlocked bool) error {
+	return a.d.AllowPaths().AddResolved(ctx, dir, unlocked)
+}
+
 type status struct{ d *daemon.Daemon }
 
 func (a status) Status(ctx context.Context) (ipc.StatusResult, error) {
@@ -212,7 +216,7 @@ func (a status) Status(ctx context.Context) (ipc.StatusResult, error) {
 		Version: s.Version, MachineID: string(s.MachineID), DeviceName: s.DeviceName, RelayURL: s.RelayURL,
 		RelayConnected: s.RelayConnected, Killed: s.Killed, Sessions: s.Sessions,
 		OutboxPending: s.OutboxPending, OutboxHeld: s.OutboxHeld, InboxUnread: s.InboxUnread,
-		PendingApprovals: s.PendingApprovals, Errors: s.Errors,
+		PendingApprovals: s.PendingApprovals, Errors: s.Errors, Approval: s.Approval,
 		Peers: make([]ipc.PeerView, 0, len(s.Peers)),
 	}
 	for _, p := range s.Peers {

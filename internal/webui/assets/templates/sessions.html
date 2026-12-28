@@ -1,4 +1,4 @@
-{{define "content"}}{{$csrf := .CSRF}}{{with .Data}}{{$d := .}}
+{{define "content"}}{{$csrf := .CSRF}}{{$hello := .Hello}}{{with .Data}}{{$d := .}}
 <section>
 <h2>Shared sessions on this machine</h2>
 {{if .Local}}
@@ -48,7 +48,7 @@
 <label>From <select name="session">{{range $d.Open}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
 <label>To do there <select name="permission">{{range $d.Permissions}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
 <input name="note" maxlength="280" placeholder="Note (optional)">
-{{template "password"}}
+{{template "password" $hello}}
 <button type="submit">Connect</button>
 </form>{{else}}<span class="muted">Share a session here first.</span>{{end}}</td>
 </tr>{{end}}

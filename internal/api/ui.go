@@ -50,7 +50,7 @@ func RegisterUI(s *ipc.Server, p UIPorts) {
 	// Asking for a link on a session's behalf lets the other side message
 	// that chat once it accepts, like accepting a link at messages: from
 	// the CLI or UI that decision needs the password.
-	s.Register(ipc.MethodLinkConnectAs, ipc.Typed(u.connectAs), ipc.GateUnlock)
+	approvable(s, ipc.MethodLinkConnectAs, u.connectAs, ipc.GateUnlock)
 	// Closing a session is a cut-off, like disconnecting a link.
 	s.Register(ipc.MethodSessionsClose, ipc.Typed(u.close), ipc.GateAllowWhenKilled)
 }
