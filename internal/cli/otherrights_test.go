@@ -34,6 +34,28 @@ func TestDaemonThatCannotBeReached(t *testing.T) {
 	})
 }
 
+// A pipe that exists but accepts nobody is a daemon that starts or hangs. stop
+// and status must not call that "not running": an update would then replace the
+// programs under it.
+func TestStopAndStatusWithASilentDaemon(t *testing.T) {
+	for _, name := range []string{"stop", "status"} {
+		_, env, out := newSignIn(t)
+		var errb strings.Builder
+		env.Stderr = &errb
+		env.Dial = func(context.Context) (Caller, error) { return nil, ipc.ErrNoAnswer }
+		if code := Main([]string{"daemon", name}, env); code != 1 || out() != "" || errb.String() != "error: "+noAnswerText+"\n" {
+			t.Errorf("%s: %d, %q", name, code, errb.String())
+		}
+	}
+}
+
+// Access denied may be this program's own sandbox: no word of unwanted programs.
+func TestNoAccessNamesTheSandbox(t *testing.T) {
+	if got := userMessage(ipc.ErrNoAccess); got != ipc.ErrNoAccess.Error()+". Run this command in a normal terminal window." {
+		t.Error(got)
+	}
+}
+
 func testUnreachable(t *testing.T, dial func(context.Context) (Caller, error), wantStderr string) {
 	windowsOnly := map[string]func(*Env) error{
 		"install":   func(env *Env) error { return installDaemon(context.Background(), env, "windows") },

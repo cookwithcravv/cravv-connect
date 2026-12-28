@@ -34,10 +34,20 @@ const foreignPipeText = "another user's program on this PC holds the name of cra
 	"so the daemon can be neither reached nor started. Nothing was sent to that program. " +
 	"This is not normal: restart the PC, and check it for unwanted programs if it happens again."
 
+// noAnswerText is ipc.ErrNoAnswer for people.
+const noAnswerText = "the daemon's local connection exists, but nothing answers on it: the daemon is starting or hangs. " +
+	"Try again in a few seconds. If that does not help, end cravv-connect.exe in Task Manager."
+
 // userMessage returns the text shown for err on stderr.
 func userMessage(err error) string {
 	if errors.Is(err, ipc.ErrOtherRights) {
 		return otherRightsText
+	}
+	if errors.Is(err, ipc.ErrNoAnswer) {
+		return noAnswerText
+	}
+	if errors.Is(err, ipc.ErrNoAccess) {
+		return ipc.ErrNoAccess.Error() + ". Run this command in a normal terminal window."
 	}
 	if errors.Is(err, ipc.ErrForeignPipe) {
 		return foreignPipeText

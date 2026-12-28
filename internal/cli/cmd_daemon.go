@@ -318,6 +318,9 @@ func stopDaemonOn(ctx context.Context, env *Env, goos string) (bool, error) {
 	// Only a daemon that answers on the socket is stopped: a pid file
 	// alone may name an unrelated process that reused the pid.
 	c, err := connect(ctx, env)
+	if errors.Is(err, ipc.ErrNoAnswer) {
+		return false, err // it may be running
+	}
 	if err != nil {
 		return false, unreachable(err)
 	}
@@ -420,6 +423,9 @@ func newDaemonStatusCmd(env *Env) *cobra.Command {
 			}
 			c, err := connect(ctx, env)
 			if err != nil {
+				if errors.Is(err, ipc.ErrNoAnswer) {
+					return err // it may be running
+				}
 				if err := unreachable(err); err != nil {
 					return err
 				}
