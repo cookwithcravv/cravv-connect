@@ -45,6 +45,7 @@ func TestReleaseWorkflowShape(t *testing.T) {
 		"    defaults:\n      run:\n        shell: bash\n",
 		// cgo for PAM, except on Windows, where the tests run without it too.
 		"CGO_ENABLED: ${{ matrix.goos == 'windows' && '0' || '1' }}",
+		"run: go test ./... -count=1 -timeout 20m\n",
 		`if [ "$GOOS" = windows ]; then exe=.exe cgo=0; else exe="" cgo=1; fi`,
 		`CGO_ENABLED=$cgo go build`,
 		`-o "dist/$name/cravv-connect$exe" ./cmd/cravv-connect`,
@@ -198,14 +199,16 @@ func TestCICoversWindows(t *testing.T) {
 	job, _, _ := strings.Cut(string(b), "\n  relay-cf:\n")
 	for _, want := range []string{
 		"branches: [main, windows-support]",
-		"runner: [ubuntu-24.04, macos-15, windows-2025]",
+		// The tests run on both Windows processors. The step conditions below ask
+		// for the system, not the runner, so both entries get the same steps.
+		"runner: [ubuntu-24.04, macos-15, windows-2025, windows-11-arm]",
+		"if: runner.os == 'Windows'\n        run: CGO_ENABLED=0 go test ./... -count=1 -timeout 20m",
 		"shell: bash",
 		"run: go vet ./...",
 		"run: go test ./... -race -count=1",
-		// The release binaries are built without cgo on Windows.
-		"run: CGO_ENABLED=0 go test ./... -count=1 -timeout 20m",
-		"GOARCH=arm64 CGO_ENABLED=0 go vet ./...",
-		"GOARCH=arm64 CGO_ENABLED=0 go build ./...",
+		// Vet the build that ships too: without cgo.
+		"run: CGO_ENABLED=0 go vet ./...",
+		"run: CGO_ENABLED=0 go build ./...",
 	} {
 		if !strings.Contains(job, want) {
 			t.Errorf("the go job lacks %s", want)

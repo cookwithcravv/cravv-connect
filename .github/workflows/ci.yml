@@ -1,6 +1,6 @@
 # Vet and test on every push to main and every pull request: the Go module
-# with cgo (PAM) on Linux and macOS and without cgo on Windows, the no-cgo
-# build, and the Cloudflare relay's typecheck and tests.
+# with cgo (PAM) on Linux and macOS and without cgo on Windows (x64 and ARM),
+# the no-cgo build, and the Cloudflare relay's typecheck and tests.
 name: ci
 
 on:
@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-15, windows-2025]
+        runner: [ubuntu-24.04, macos-15, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -52,11 +52,9 @@ jobs:
         run: CGO_ENABLED=0 go test ./internal/pathguard ./internal/privfile ./internal/ipc ./internal/install ./internal/cli -count=1 -v
       - name: Build without cgo
         run: CGO_ENABLED=0 go build ./...
-      - name: Vet and build for Windows on ARM
+      - name: Vet without cgo
         if: runner.os == 'Windows'
-        run: |
-          GOARCH=arm64 CGO_ENABLED=0 go vet ./...
-          GOARCH=arm64 CGO_ENABLED=0 go build ./...
+        run: CGO_ENABLED=0 go vet ./...
       # Known vulnerabilities our code can reach, in Go or in dependencies.
       - name: govulncheck
         if: runner.os == 'Linux'

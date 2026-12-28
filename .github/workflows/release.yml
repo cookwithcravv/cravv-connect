@@ -60,7 +60,7 @@ jobs:
         env:
           # Windows ships without cgo, so its tests run without it.
           CGO_ENABLED: ${{ matrix.goos == 'windows' && '0' || '1' }}
-        run: go test ./... -count=1
+        run: go test ./... -count=1 -timeout 20m
       - name: Build the archive
         env:
           TAG: ${{ github.ref_name }}
