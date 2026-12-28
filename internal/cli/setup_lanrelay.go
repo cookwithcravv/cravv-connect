@@ -9,12 +9,13 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 )
 
 // lanRelayPort is the port of the LAN test relay setup starts.
@@ -76,7 +77,7 @@ func (s *setup) startLANRelay() (string, string, error) {
 		return "", "", err
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw[:])
-	if err := os.MkdirAll(s.paths.Home, 0o700); err != nil {
+	if err := privfile.EnsureDir(s.paths.Home); err != nil {
 		return "", "", err
 	}
 	logPath := filepath.Join(s.paths.Home, "relay.log")

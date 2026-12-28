@@ -10,9 +10,10 @@ import (
 	"sync"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 )
 
-// FileLogger appends one JSON object per line to a 0600 file.
+// FileLogger appends one JSON object per line to a private file.
 type FileLogger struct {
 	path  string
 	clock core.Clock
@@ -40,11 +41,11 @@ func (l *FileLogger) Record(e Event) error {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	f, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := privfile.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE)
 	if err != nil {
 		return fmt.Errorf("audit: open: %w", err)
 	}
-	if err := f.Chmod(0o600); err != nil {
+	if err := privfile.ProtectOpen(f); err != nil {
 		f.Close()
 		return fmt.Errorf("audit: chmod: %w", err)
 	}

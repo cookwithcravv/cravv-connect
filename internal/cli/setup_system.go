@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 	"github.com/cookwithcravv/cravv-connect/internal/relayproto"
 )
 
@@ -91,7 +92,7 @@ func (realSystem) RelayHealthy(ctx context.Context, origin string) error {
 }
 
 func (realSystem) StartRelay(bin string, args, extraEnv []string, logPath string) error {
-	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	logf, err := privfile.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY)
 	if err != nil {
 		return err
 	}

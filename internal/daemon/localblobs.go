@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 )
 
 // LocalBlobs is the blob store of same-machine links: the relay's blob calls
@@ -37,19 +38,16 @@ func (b *LocalBlobs) Create(_ context.Context, _ ed25519.PublicKey, size int64, 
 	if size < 0 || size > core.MaxFileBytes {
 		return "", core.ErrTooLarge
 	}
-	if err := os.MkdirAll(b.dir, 0o700); err != nil {
-		return "", err
-	}
-	if err := os.Chmod(b.dir, 0o700); err != nil {
+	if err := privfile.MkdirAll(b.dir); err != nil {
 		return "", err
 	}
 	id := strings.ToLower(core.NewIDAt(b.clock))
 	p := filepath.Join(b.dir, id)
-	if err := os.Mkdir(p, 0o700); err != nil {
+	if err := privfile.EnsureDir(p); err != nil {
 		return "", err
 	}
 	meta := fmt.Sprintf("%d %d", chunks, b.clock.Now().UnixMilli())
-	if err := os.WriteFile(filepath.Join(p, "meta"), []byte(meta), 0o600); err != nil {
+	if err := privfile.WriteFile(filepath.Join(p, "meta"), []byte(meta)); err != nil {
 		os.RemoveAll(p)
 		return "", err
 	}
@@ -91,7 +89,7 @@ func (b *LocalBlobs) PutChunk(_ context.Context, id string, n uint32, data []byt
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, data, 0o600)
+	return privfile.WriteFile(p, data)
 }
 
 // GetChunk returns chunk n.
