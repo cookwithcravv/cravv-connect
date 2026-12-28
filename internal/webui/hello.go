@@ -87,7 +87,7 @@ func (h *helloConn) Call(ctx context.Context, method string, params, _ any) erro
 	}
 	var r ipc.ApprovalStartResult
 	if err := h.Caller.Call(ctx, ipc.MethodApprovalStart, ipc.ApprovalStartParams{Method: method, Params: raw}, &r); err != nil {
-		return err
+		return &helloRefused{method, err}
 	}
 	h.rq.pending = &helloStep{
 		c: h.Caller, owned: h.owned, id: r.ID, number: r.Number, call: method + " " + string(raw), path: h.rq.HTTP.URL.Path,
@@ -95,6 +95,14 @@ func (h *helloConn) Call(ctx context.Context, method string, params, _ any) erro
 	}
 	return errHelloPending
 }
+
+// helloRefused is why there was no prompt for a call of method.
+type helloRefused struct {
+	method string
+	error
+}
+
+func (e *helloRefused) Unwrap() error { return e.error }
 
 func callParams(params any) (json.RawMessage, error) {
 	if params == nil {

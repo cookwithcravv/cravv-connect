@@ -240,17 +240,44 @@ func acceptText(from string, l store.Link, perm core.Permission, session string)
 }
 
 // fileList names files with their sizes, or fails when a name cannot be shown
-// exactly. The names stand before the text of the task, so one that reads like
-// a sentence of ours fails too: ours have a colon, or a full stop and a space.
+// exactly. The names stand before the text of the task, so they are held to
+// plainName as well.
 func fileList(files []core.FileRef) (string, bool) {
 	out := make([]string, len(files))
 	for i, f := range files {
-		if !shownExactly(f.Name) || strings.Contains(f.Name, ":") || strings.Contains(f.Name, ". ") {
+		if !shownExactly(f.Name) || !plainName(f.Name) {
 			return "", false
 		}
 		out[i] = fmt.Sprintf(`"%s" (%d bytes)`, f.Name, f.Size)
 	}
 	return strings.Join(out, ", "), true
+}
+
+// plainName reports whether a file name has only letters of any script, digits,
+// spaces and usual punctuation. It has nothing that ends a sentence or starts
+// a quote as our own words do: no colon, no full stop before a space, and
+// nothing that looks like one of them.
+func plainName(name string) bool {
+	if name == "" || strings.Contains(name, ". ") {
+		return false
+	}
+	prev := rune(0)
+	for _, r := range name {
+		switch {
+		case unicode.In(r, unicode.Lu, unicode.Ll, unicode.Lt, unicode.Lo), unicode.IsDigit(r):
+		case strings.ContainsRune(" -_.,'()[]{}+=&@#~!%$;^", r):
+		// Modifier letters: only the ones that names in Japanese and Thai have.
+		// Others look like a colon or a full stop.
+		case strings.ContainsRune("\u30fc\u3005\u0e46", r):
+		// Accents. Those that take a place of their own belong to scripts
+		// without capitals; one looks like a colon.
+		case unicode.Is(unicode.Mn, r), unicode.Is(unicode.Mc, r) && unicode.In(prev, unicode.Lo, unicode.M):
+		default:
+			return false
+		}
+		prev = r
+	}
+	return true
 }
 
 func (a approvals) linkDecide(ctx context.Context, p ipc.LinkDecideParams) (said, ipc.LinkDecideParams, error) {
@@ -411,7 +438,7 @@ func atTheEnd(texts ...string) (string, error) {
 const (
 	// lineBreakSigns are the sign that shows a line break, and others that
 	// look like it.
-	lineBreakSigns = "\u23ce\u21b5\u21b2\u2b90\u2424"
+	lineBreakSigns = "\u23ce\u21b5\u21b2\u2b90\u2424\u2936\u21a9\u2ba0\u240d\u240a"
 	emojiSign      = "\ufe0f"
 )
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -305,5 +306,52 @@ func TestHelloRefusesAnotherItemOfTheSameName(t *testing.T) {
 	other.Peer = "someone-else"
 	if _, err := d.Decide(context.Background(), DecisionRequest{Link: other}); !errors.Is(err, ErrItemChanged) || len(p.texts) != 0 {
 		t.Fatalf("%v, %d prompts", err, len(p.texts))
+	}
+}
+
+// One item the person does not want must not hold up the others: it comes
+// last, the one cancelled longest ago first.
+func TestCancelledItemsComeLast(t *testing.T) {
+	ctx := context.Background()
+	e := d2Tasks(t, core.PermTasksAsk)
+	rv := NewReviewService(ReviewDeps{Links: e.st, Tasks: e.st, Peers: e.st, LinkSvc: e.links, TaskSvc: e.tasks,
+		Codes: NewConfirmCodes(e.clock, &titleDesktop{}), Clock: e.clock})
+	var ids []string
+	for range 3 {
+		ids = append(ids, "task-"+e.incoming(t, "build it"))
+		e.clock.Advance(time.Second)
+	}
+	order := func() string {
+		t.Helper()
+		items, err := rv.Pending(ctx, e.session.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := ""
+		for _, it := range items {
+			out += fmt.Sprint(slices.Index(ids, it.ID))
+		}
+		return out
+	}
+	no := (&prompt{err: hello.ErrCancelled}).decider()
+	for _, c := range []struct {
+		cancel int
+		want   string
+	}{{0, "120"}, {1, "201"}, {0, "210"}} {
+		if _, _, err := rv.Decide(ctx, e.session.ID, ids[c.cancel], no); !errors.Is(err, hello.ErrCancelled) {
+			t.Fatal(err)
+		}
+		if got := order(); got != c.want {
+			t.Fatalf("after cancelling %d: %s, want %s", c.cancel, got, c.want)
+		}
+		e.clock.Advance(HelloPause)
+	}
+	for _, id := range ids { // nothing is remembered about items that are gone
+		if _, _, err := rv.Decide(ctx, e.session.ID, id, AnswerDecider{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if order(); len(rv.cancelled) != 0 {
+		t.Fatalf("left: %v", rv.cancelled)
 	}
 }
