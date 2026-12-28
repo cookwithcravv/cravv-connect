@@ -51,21 +51,35 @@ func (c *Claude) windows() bool { return c.goos() == "windows" }
 // server, is not on PATH.
 var ErrClaudeNotFound = errors.New("claude CLI not found on PATH; install Claude Code first, or see docs/agents.md for manual setup")
 
-// ManualEntryError reports an install on Windows without the claude command
-// (only the VS Code extension is there): the hooks, the allow rules and the
-// skill are in place, and the user has to add the MCP server. It wraps
-// ErrClaudeNotFound.
+// errClaudeScript means claude is a .cmd or .bat file that cannot be given
+// cravv-connect's path.
+var errClaudeScript = errors.New("the claude command is a .cmd script, which cannot take a path with any of " + cmdSpecial)
+
+// cmdSpecial are the characters cmd.exe acts on in the arguments of a .cmd
+// or .bat file: it would register a cut or changed path.
+const cmdSpecial = "& | < > ^ % !"
+
+// ManualEntryError reports an install on Windows that could not use the
+// claude command to add the MCP server: the hooks, the allow rules and the
+// skill are in place, and the user has to add the server. It wraps the
+// reason, for example ErrClaudeNotFound (only the VS Code extension is
+// there).
 type ManualEntryError struct {
-	File  string // the file to add Entry to, as the user would type it
-	Entry string // the JSON to add
+	Reason error
+	File   string // the file to add Entry to, as the user would type it
+	Entry  string // the JSON to add
 }
 
 func (e *ManualEntryError) Error() string {
-	return "the claude command is not on PATH, so the MCP server could not be added. The hooks, the allow rules and the /cravv skill are in place. " +
-		"Add this to " + e.File + " (if the file already has \"mcpServers\", add only the \"" + ServerName + "\" part to it):\n\n" + e.Entry
+	reason := "the claude command is not on PATH"
+	if !errors.Is(e.Reason, ErrClaudeNotFound) {
+		reason = e.Reason.Error()
+	}
+	return reason + ", so the MCP server could not be added. The hooks, the allow rules and the /cravv skill are in place. " +
+		"Add this to " + e.File + " (if the file already has \"mcpServers\", add or replace only the \"" + ServerName + "\" part in it):\n\n" + e.Entry
 }
 
-func (e *ManualEntryError) Unwrap() error { return ErrClaudeNotFound }
+func (e *ManualEntryError) Unwrap() error { return e.Reason }
 
 func (c *Claude) Name() string { return "claude" }
 
@@ -88,22 +102,24 @@ func (c *Claude) Install(ctx context.Context, bin string) error {
 // (usually because an entry already exists, for example with an old binary
 // path) does it remove the entry and add it again, so a working
 // registration is never removed when adding is impossible. Running it again
-// with the same options changes nothing. On Windows a missing claude command
-// does not stop it: everything else is installed and the error is a
-// *ManualEntryError, unless the user already added the server.
+// with the same options changes nothing. On Windows a claude command that is
+// missing or cannot take bin's path does not stop it: everything else is
+// installed and the error is a *ManualEntryError, unless the user already
+// added the server.
 func (c *Claude) InstallWith(ctx context.Context, bin string, o Options) error {
 	if o.AllowSend && o.NoAllowSend {
 		return errors.New("--allow-send and --no-allow-send cannot be used together")
 	}
-	addByHand := false
-	if _, err := c.LookPath("claude"); err == nil {
+	byHand := c.claudeUnusable(bin)
+	if byHand != nil && !c.windows() {
+		return byHand
+	}
+	if byHand == nil {
 		if err := c.addServer(ctx, bin); err != nil {
 			return err
 		}
-	} else if !c.windows() {
-		return ErrClaudeNotFound
-	} else {
-		addByHand = c.registeredCommand() != bin
+	} else if sameWindowsPath(c.registeredCommand(), bin) {
+		byHand = nil // the user already added it
 	}
 	added, err := c.loadAllowState()
 	if err != nil {
@@ -121,10 +137,33 @@ func (c *Claude) InstallWith(ctx context.Context, bin string, o Options) error {
 	if err := c.writeSkill(); err != nil {
 		return err
 	}
-	if addByHand {
-		return c.manualEntry(bin)
+	if byHand != nil {
+		return c.manualEntry(bin, byHand)
 	}
 	return nil
+}
+
+// claudeUnusable says why the claude command cannot register bin (nil when
+// it can). npm installs claude on Windows as a .cmd file, which cmd.exe
+// runs. Only `mcp add` passes a path; `mcp remove` has fixed words.
+func (c *Claude) claudeUnusable(bin string) error {
+	claude, err := c.LookPath("claude")
+	if err != nil {
+		return ErrClaudeNotFound
+	}
+	if c.windows() {
+		ext := strings.ToLower(filepath.Ext(claude))
+		if (ext == ".cmd" || ext == ".bat") && strings.ContainsAny(bin, strings.ReplaceAll(cmdSpecial, " ", "")) {
+			return errClaudeScript
+		}
+	}
+	return nil
+}
+
+// sameWindowsPath compares two spellings of a Windows path.
+func sameWindowsPath(a, b string) bool {
+	slashes := func(p string) string { return strings.ReplaceAll(p, `\`, "/") }
+	return strings.EqualFold(slashes(a), slashes(b))
 }
 
 // addServer registers the MCP server with the claude command.
@@ -144,7 +183,7 @@ func (c *Claude) addServer(ctx context.Context, bin string) error {
 
 // manualEntry is the *ManualEntryError for bin: what `claude mcp add` would
 // have written, and where.
-func (c *Claude) manualEntry(bin string) error {
+func (c *Claude) manualEntry(bin string, reason error) error {
 	entry, err := indentJSON(map[string]any{"mcpServers": map[string]any{
 		ServerName: struct {
 			Type    string   `json:"type"`
@@ -159,7 +198,7 @@ func (c *Claude) manualEntry(bin string) error {
 	if c.ConfigDir != "" {
 		file = c.claudeUserConfig()
 	}
-	return &ManualEntryError{File: file, Entry: strings.TrimSpace(string(entry))}
+	return &ManualEntryError{Reason: reason, File: file, Entry: strings.TrimSpace(string(entry))}
 }
 
 // Uninstall removes the MCP server, our hook entries, the skill and only
@@ -360,8 +399,23 @@ func (c *Claude) isOurHook(cmd string, args any) bool {
 	if !ok {
 		return false
 	}
+	if c.windows() {
+		prog, ok := singleProgram(rest)
+		return ok && c.isOurProgram(prog)
+	}
 	rest = strings.Trim(rest, `'"`)
 	return c.isOurProgram(rest)
+}
+
+// singleProgram returns the program of a command line that is nothing but
+// one program: one quoted string, or one word without shell operators. Any
+// more than that is a command the user wrote around cravv-connect.
+func singleProgram(s string) (string, bool) {
+	if s != "" && (s[0] == '"' || s[0] == '\'') {
+		inner, ok := strings.CutSuffix(s[1:], s[:1])
+		return inner, ok && !strings.Contains(inner, s[:1])
+	}
+	return s, !strings.ContainsAny(s, " \t\r\n;&|<>(){}$`'\"")
 }
 
 // isOurProgram reports whether a program path names cravv-connect. Windows

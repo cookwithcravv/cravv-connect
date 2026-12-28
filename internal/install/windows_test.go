@@ -147,6 +147,9 @@ func TestClaudeWindowsWithoutCLI(t *testing.T) {
 	if err := c.Install(bg, winBin); err != nil || !c.Installed() {
 		t.Fatalf("entry added: %v, installed %v", err, c.Installed())
 	}
+	if err := c.Install(bg, `c:/users/A/appdata/local/cravv-connect/Cravv-Connect.exe`); err != nil {
+		t.Fatalf("the same file in another spelling: %v", err)
+	}
 	if err := c.Install(bg, `D:\new\cravv-connect.exe`); !errors.As(err, &manual) {
 		t.Fatalf("entry for another binary: %v", err)
 	}
@@ -189,5 +192,77 @@ func TestCodexWindowsPathSurvives(t *testing.T) {
 	var got string
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(lines[1], "command = ")), &got); err != nil || got != path {
 		t.Fatalf("read back %q %v", got, err)
+	}
+}
+
+// A hook that only mentions cravv-connect is the user's: install and
+// uninstall must not delete it.
+func TestIsOurHookOnWindows(t *testing.T) {
+	c := &Claude{GOOS: "windows"}
+	for cmd, want := range map[string]bool{
+		`C:\b\cravv-connect.exe hook`:                        true,
+		`C:/b/Cravv-Connect.EXE hook`:                        true,
+		`cravv-connect hook`:                                 true,
+		`"C:\my tools\cravv-connect.exe" hook`:               true,
+		`'C:\Jo "x"\cravv-connect.exe' hook`:                 true,
+		`C:\tools\log.exe C:\b\cravv-connect.exe hook`:       false,
+		`echo hi >> C:/log.txt; C:/b/cravv-connect.exe hook`: false,
+		`"C:\tools\log.exe" "C:\b\cravv-connect.exe" hook`:   false,
+		`log.exe&&C:/b/cravv-connect.exe hook`:               false,
+		`log.exe|C:/b/cravv-connect.exe hook`:                false,
+		`$(log)/cravv-connect.exe hook`:                      false,
+		`"C:/b/cravv-connect.exe hook`:                       false,
+		`" hook`:                                             false,
+		`C:\my tools\cravv-connect.exe hook`:                 false,
+		`C:\b\cravv-connect-dev.exe hook`:                    false,
+	} {
+		if got := c.isOurHook(cmd, nil); got != want {
+			t.Errorf("isOurHook(%q) = %v", cmd, got)
+		}
+	}
+}
+
+// npm installs claude as a .cmd script, and cmd.exe would split or expand
+// some paths: those are never passed to it.
+func TestClaudeWindowsCmdShim(t *testing.T) {
+	at := func(p string) func(string) (string, error) {
+		return func(string) (string, error) { return p, nil }
+	}
+	const cmdShim = `C:\npm\claude.CMD`
+	for _, tc := range []struct {
+		claude, bin string
+		byHand      bool
+	}{
+		{cmdShim, `C:\Users\R&D\cravv-connect.exe`, true},
+		{`C:\npm\claude.bat`, `C:\100%\cravv-connect.exe`, true},
+		{cmdShim, `C:\a^b\cravv-connect.exe`, true},
+		{cmdShim, `C:\a!b\cravv-connect.exe`, true},
+		{cmdShim, winBin, false},
+		{`C:\bin\claude.exe`, `C:\Users\R&D\cravv-connect.exe`, false},
+	} {
+		home := t.TempDir()
+		c := winClaude(home, at(tc.claude))
+		err := c.Install(bg, tc.bin)
+		var manual *ManualEntryError
+		if errors.As(err, &manual) != tc.byHand || (!tc.byHand && err != nil) {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+		cmds := c.Run.(*claudeCLI).cmds
+		if (len(cmds) == 0) != tc.byHand || !c.hooksPresent() {
+			t.Fatalf("%+v: commands %v", tc, cmds)
+		}
+		if !tc.byHand {
+			continue
+		}
+		if errors.Is(err, ErrClaudeNotFound) || strings.Contains(err.Error(), "not on PATH") || !strings.Contains(err.Error(), ".cmd") {
+			t.Fatalf("wrong reason: %v", err)
+		}
+		// Uninstall gives the script only fixed words, never a path.
+		if err := c.Uninstall(bg); err != nil {
+			t.Fatal(err)
+		}
+		if cmds := c.Run.(*claudeCLI).cmds; !slices.Equal(cmds, []string{"claude mcp remove --scope user cravv-connect"}) {
+			t.Fatalf("uninstall commands %v", cmds)
+		}
 	}
 }

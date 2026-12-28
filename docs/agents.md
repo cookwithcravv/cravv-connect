@@ -138,11 +138,13 @@ differences:
   new `PATH`.
 
 If you only have the VS Code extension, there is no `claude` command to
-register the MCP server with. Setup installs everything else, prints the
-entry below with your path in it, and carries on. Add it to
-`%USERPROFILE%\.claude.json`; if the file already has `mcpServers`, add only
-the `cravv-connect` part to it. `cravv-connect uninstall claude` cannot
-remove an entry without the `claude` command, so delete it by hand then.
+register the MCP server with. An npm install of Claude Code has one, but it
+is a `.cmd` script that cannot take a path with any of `& | < > ^ % !`. In
+both cases setup installs everything else, prints the entry below with your
+path in it, and carries on. Add it to `%USERPROFILE%\.claude.json`; if the
+file already has `mcpServers`, add or replace only the `cravv-connect` part
+in it. `cravv-connect uninstall claude` cannot remove an entry without the
+`claude` command, so delete it by hand then.
 
 ```json
 {
@@ -165,9 +167,9 @@ may see it, then:
 1. calls `session_share`, which returns a listener command such as
    `cravv-connect listen --wake-file /Users/you/.cravv-connect/wake/wake-<32 hex>`;
 2. runs it as a background command (the Bash tool, or on Windows the Bash or
-   PowerShell tool, with `run_in_background`). The command names a private file that holds the
-   wake token; the token itself never appears in the command, the chat
-   transcript or `ps`.
+   PowerShell tool, with `run_in_background`). The command names a private
+   file that holds the wake token; the token itself never appears in the
+   command, the chat transcript or `ps`.
 
 If the daemon restarts, the MCP server takes the session back on its own.
 If Claude Code itself restarts, `/cravv` with the same name in the same

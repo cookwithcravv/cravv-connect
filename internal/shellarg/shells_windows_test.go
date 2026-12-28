@@ -24,6 +24,30 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// plainCopy copies the test binary to the folder all users share, whose
+// path needs no quotes, and returns the program to put on a command line.
+func plainCopy(t *testing.T, exe string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp(os.Getenv("PUBLIC"), "shellarg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to := filepath.Join(dir, "echo.exe")
+	if err := os.WriteFile(to, b, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prog, ok := WindowsProgram(to)
+	if !ok {
+		t.Fatalf("this path needs quotes too: %s", to)
+	}
+	return prog
+}
+
 // One command line gives the program the same argument in Windows
 // PowerShell, PowerShell 7 and Git Bash.
 func TestRealShellsAgree(t *testing.T) {
@@ -32,8 +56,8 @@ func TestRealShellsAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 	prog, ok := WindowsProgram(self)
-	if !ok {
-		t.Skipf("the test binary's path needs quotes: %s", self)
+	if !ok { // a temporary folder with spaces, say: run a copy from a plain path
+		prog = plainCopy(t, self)
 	}
 	shells := map[string][]string{}
 	for _, name := range []string{"powershell", "pwsh"} {
@@ -46,8 +70,14 @@ func TestRealShellsAgree(t *testing.T) {
 	if _, err := os.Stat(bash); err == nil {
 		shells["git bash"] = []string{bash, "-c"}
 	}
-	if len(shells) == 0 {
-		t.Fatal("no shell found")
+	for _, name := range []string{"powershell", "git bash"} {
+		if shells[name] != nil {
+			continue
+		}
+		if os.Getenv("CI") != "" {
+			t.Fatalf("%s not found: CI must run both", name)
+		}
+		t.Logf("%s not found, not tested", name)
 	}
 	for name, sh := range shells {
 		for _, path := range []string{
