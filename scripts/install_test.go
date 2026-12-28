@@ -8,49 +8,19 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 )
 
-// fakeRelease serves <base>/latest (a redirect to <base>/tag/<latest>) and
-// <base>/download/<tag>/<file> for each tag, like GitHub releases.
-type fakeRelease struct {
-	latest string
-	mu     sync.Mutex
-	files  map[string][]byte // "<tag>/<file>"
-	srv    *httptest.Server
-}
+const archiveExt = ".tar.gz"
 
-func (r *fakeRelease) file(k string) ([]byte, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	b, ok := r.files[k]
-	return b, ok
-}
-
-func (r *fakeRelease) set(k string, b []byte) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.files[k] = b
-}
-
-func archiveName(tag string) string {
-	return fmt.Sprintf("cravv-connect_%s_%s_%s", strings.TrimPrefix(tag, "v"), runtime.GOOS, runtime.GOARCH)
-}
-
-// tarball builds the release archive: a directory named like the archive
+// releaseArchive builds the release archive: a directory named like the archive
 // holding fake binaries that print their name and tag.
-func tarball(t *testing.T, tag string) []byte {
+func releaseArchive(t *testing.T, tag string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
@@ -69,36 +39,6 @@ func tarball(t *testing.T, tag string) []byte {
 	}
 	gz.Close()
 	return buf.Bytes()
-}
-
-func newFakeRelease(t *testing.T, latest string, tags ...string) *fakeRelease {
-	r := &fakeRelease{latest: latest, files: map[string][]byte{}}
-	for _, tag := range tags {
-		tgz := tarball(t, tag)
-		sum := sha256.Sum256(tgz)
-		name := archiveName(tag) + ".tar.gz"
-		r.files[tag+"/"+name] = tgz
-		r.files[tag+"/SHA256SUMS"] = []byte(fmt.Sprintf("%s  %s\n%s  cravv-connect_other_linux_s390x.tar.gz\n", hex.EncodeToString(sum[:]), name, strings.Repeat("0", 64)))
-	}
-	r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		switch p := req.URL.Path; {
-		case p == "/releases/latest":
-			http.Redirect(w, req, "/releases/tag/"+r.latest, http.StatusFound)
-		case strings.HasPrefix(p, "/releases/tag/"):
-			w.Write([]byte("<html>release</html>"))
-		case strings.HasPrefix(p, "/releases/download/"):
-			b, ok := r.file(strings.TrimPrefix(p, "/releases/download/"))
-			if !ok {
-				http.NotFound(w, req)
-				return
-			}
-			w.Write(b)
-		default:
-			http.NotFound(w, req)
-		}
-	}))
-	t.Cleanup(r.srv.Close)
-	return r
 }
 
 // shells are the POSIX shells the script is run with.
