@@ -16,19 +16,23 @@ func (h *handlers) registerPairing(s *ipc.Server) {
 }
 
 func (h *handlers) pairStart(ctx context.Context, cs *ipc.ConnState, _ ipc.Empty) (any, error) {
+	kills := h.p.Control.Kills() // before: a kill from here on ends the follow-up
 	res, err := h.p.Pairing.Start(ctx, ipc.Authorized(ctx, cs))
 	if err != nil {
 		return nil, err
 	}
+	// Starting covers waiting for the other machine, for this pairing. After
+	// an approval that works as long as the pairing does, which is up to the
+	// pairing. After a password it ends when the password's window would, but
+	// not when approval.start closes that window to finish this pairing.
+	ttl := cs.UnlockedFor()
 	if ipc.Granted(ctx, cs) {
-		// The approval covers waiting for the other machine, for this pairing.
-		// How long that works is up to the pairing; this only has to outlast it.
-		kills := h.p.Control.Kills()
-		cs.AllowCalls(ipc.MethodPairAwait, func(canonical json.RawMessage) bool {
-			var p ipc.PairAwaitParams
-			return h.p.Control.Kills() == kills && json.Unmarshal(canonical, &p) == nil && p.PendingID == res.PendingID
-		}, 2*core.RoomTTL)
+		ttl = 2 * core.RoomTTL
 	}
+	cs.AllowCalls(ipc.MethodPairAwait, func(canonical json.RawMessage) bool {
+		var p ipc.PairAwaitParams
+		return h.p.Control.Kills() == kills && json.Unmarshal(canonical, &p) == nil && p.PendingID == res.PendingID
+	}, ttl)
 	return res, nil
 }
 

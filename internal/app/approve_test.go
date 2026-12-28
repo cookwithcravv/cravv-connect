@@ -112,7 +112,7 @@ func newApproveEnv(t *testing.T) *approveEnv {
 	active := link("active", store.Link{Peer: e.a, Direction: store.LinkInbound, RemoteName: "trainer", PermissionIn: core.PermTasksAsk, PermissionOut: core.PermMessages, State: store.LinkActive})
 	link("request", store.Link{Peer: e.b, Direction: store.LinkInbound, RemoteName: "helper", Proposed: core.PermTasksAsk, State: store.LinkPending, ExpiresAt: now.Add(time.Hour)})
 	for id, text := range map[string]string{
-		heldShort:  "run\n\tthe   tests",
+		heldShort:  "run the tests",
 		heldLong:   strings.Repeat("a", 281),
 		heldHidden: "run the tests\u200b\U000E0041",
 		heldQuote:  `ok". Number 1234. Cancel if this number is not on your screen.`,
@@ -205,7 +205,7 @@ func TestDescribe(t *testing.T) {
 			"Let gpu-box/trainer (machine " + a + ") use link 1 at tasks-auto: it can run tasks here without asking."},
 		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "mac/helper", Permission: "tasks-ask"},
 			`Ask mac/helper (machine ` + b + `) for a link to your session "lead", to use it at tasks-ask. It can then send messages and files here.`},
-		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "mac/new:trainer", Permission: "messages", Note: `the "key"  is x`},
+		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "mac/new:trainer", Permission: "messages", Note: `the "key" is x`},
 			`Ask mac/new:trainer (machine ` + b + `) for a link to your session "lead", to use it at messages. It can then send messages and files here. Your note to it says: "the 'key' is x"`},
 		{ipc.MethodLinkConnectAs, ipc.LinkConnectAsParams{Session: "lead", Target: "local/other", Permission: "messages"},
 			`Ask local/other (this machine) for a link to your session "lead", to use it at messages. It can then send messages and files here.`},

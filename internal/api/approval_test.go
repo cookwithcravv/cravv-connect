@@ -325,3 +325,25 @@ func TestApprovalStartClosesThePasswordWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The Hello button on the naming page closes the password window that
+// started the pairing. Waiting for that pairing goes on working, no longer
+// than the password would have let it.
+func TestAwaitAfterPasswordStartAndHello(t *testing.T) {
+	h := helloHarness(t)
+	c := h.dial(t)
+	unlock(t, c)
+	if err := c.Call(bg, ipc.MethodPairStart, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	approve(t, c, ipc.MethodPairFinalize, ipc.PairFinalizeParams{PendingID: "P1", Alias: "gpu"})
+	await := func(id string) error {
+		return c.Call(bg, ipc.MethodPairAwait, ipc.PairAwaitParams{PendingID: id}, nil)
+	}
+	if err := await("P1"); err != nil {
+		t.Fatal(err)
+	}
+	wantAuthRequired(t, "another pairing", await("P2"))
+	h.clock.Advance(core.UnlockTTL)
+	wantAuthRequired(t, "after 10 minutes", await("P1"))
+}

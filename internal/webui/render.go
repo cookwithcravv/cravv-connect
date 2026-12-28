@@ -126,7 +126,7 @@ func message(err error) string {
 	case ipc.IsKind(err, ipc.KindHelloUnavailable):
 		return "Windows Hello is not available. Use your login password."
 	case ipc.IsKind(err, ipc.KindHelloTooLong):
-		return "Windows Hello cannot show all of this. Use your login password."
+		return "Windows Hello cannot show this in full and exactly as it is. Use your login password."
 	case errors.Is(err, errFlowEnded):
 		return "This pairing ended. Start again on the Devices page."
 	}

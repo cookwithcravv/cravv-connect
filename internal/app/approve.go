@@ -188,8 +188,8 @@ func (a approvals) taskDecide(ctx context.Context, p ipc.ApprovalsDecideParams) 
 	if err != nil {
 		return said{}, p, err
 	}
-	// The text shows quotation marks and spaces simplified, and may leave the
-	// files out: the hash stands for exactly this task.
+	// The text shows double quotes as apostrophes and may leave the files out:
+	// the hash stands for exactly this task.
 	exact, err := json.Marshal([]any{t.Peer, l.ID, t.Instructions, t.Files})
 	if err != nil {
 		return said{}, p, err
@@ -224,16 +224,15 @@ func (a approvals) taskDecide(ctx context.Context, p ipc.ApprovalsDecideParams) 
 	return said{action + count + ", not shown here." + says, target}, p, nil
 }
 
-// fileList names files with their sizes, or fails when a name has something
-// in it that a person could not see.
+// fileList names files with their sizes, or fails when a name cannot be shown
+// exactly.
 func fileList(files []core.FileRef) (string, bool) {
 	out := make([]string, len(files))
 	for i, f := range files {
-		name, err := quoteText(f.Name)
-		if err != nil {
+		if !shownExactly(f.Name) {
 			return "", false
 		}
-		out[i] = fmt.Sprintf("%s (%d bytes)", name, f.Size)
+		out[i] = fmt.Sprintf(`"%s" (%d bytes)`, f.Name, f.Size)
 	}
 	return strings.Join(out, ", "), true
 }
@@ -349,47 +348,63 @@ func (a approvals) allowPath(_ context.Context, p ipc.AllowPathParams) (said, ip
 	if err != nil {
 		return said{}, p, err
 	}
-	// A path is shown exactly or not at all. Two spaces in a row look like
-	// one, or like the end of the path.
-	if !utf8.ValidString(folder) || strings.Contains(folder, "  ") || strings.ContainsFunc(folder, isQuote) || !allVisible(folder) {
-		return said{}, p, approve.ErrTooLong
+	if !shownExactly(folder) {
+		return said{}, p, approve.ErrNotExact
 	}
 	p.Path = folder
 	return said{text: `Let every chat on this PC send files from the folder "` + folder + `"`}, p, nil
 }
 
-// quoteText puts text somebody else wrote on one line, in quotes it cannot
-// close. It refuses text that is too long, and text with characters a person
-// cannot see: the agent would still read them.
+// quoteText puts text somebody else wrote in quotes it cannot close. The
+// only things it changes are straight double quotes, which become
+// apostrophes, and line breaks around the text, which it drops. Everything
+// that this could make look like something else is refused: a person approves
+// what they read, and what runs is the text itself.
 func quoteText(s string) (string, error) {
-	line := strings.Join(strings.Fields(s), " ")
-	if !utf8.ValidString(s) || utf8.RuneCountInString(line) > maxQuoted || !allVisible(line) {
+	s = strings.Trim(s, "\r\n")
+	if utf8.RuneCountInString(s) > maxQuoted {
 		return "", approve.ErrTooLong
 	}
-	return `"` + plainQuotes(line) + `"`, nil
+	// Any other line break, tab or special space is refused here too. Shown as
+	// a space, a line break would put a command behind the comment before it.
+	if !allVisible(s) {
+		return "", approve.ErrNotExact
+	}
+	prev := rune(0)
+	for _, r := range s {
+		// Two marks together can look like one of another kind. Marks that are
+		// not on every keyboard quote nothing in a shell, but look as if.
+		if isQuote(r) && (isQuote(prev) || !strings.ContainsRune("\"'`", r)) {
+			return "", approve.ErrNotExact
+		}
+		prev = r
+	}
+	if strings.Contains(s, `"`) {
+		// With both kinds of mark nobody could tell which one ends which. And
+		// what runs inside double quotes does not inside single ones.
+		if strings.ContainsAny(s, "'`$") || strings.Contains(s, `\"`) {
+			return "", approve.ErrNotExact
+		}
+		s = strings.ReplaceAll(s, `"`, "'")
+	}
+	return `"` + s + `"`, nil
 }
 
-// plainQuotes turns every run of quotation marks, also with spaces between
-// them, into one apostrophe: nothing in the text can look like its end.
-func plainQuotes(s string) string {
-	var b strings.Builder
-	quoted, spaces := false, 0
-	for _, r := range s {
-		switch {
-		case isQuote(r):
-			if !quoted {
-				b.WriteByte('\'')
-			}
-			quoted, spaces = true, 0
-		case r == ' ' && quoted:
-			spaces++
-		default:
-			b.WriteString(strings.Repeat(" ", spaces))
-			b.WriteRune(r)
-			quoted, spaces = false, 0
+// shownExactly reports whether a file or folder name can stand in a prompt
+// between double quotes as it is. The only mark it may have is a straight
+// apostrophe inside a word, as in O'Brien.
+func shownExactly(name string) bool {
+	if !allVisible(name) {
+		return false
+	}
+	inWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	rs := []rune(name)
+	for i, r := range rs {
+		if isQuote(r) && (r != '\'' || i == 0 || i == len(rs)-1 || !inWord(rs[i-1]) || !inWord(rs[i+1]) || isQuote(rs[i-1]) || isQuote(rs[i+1])) {
+			return false
 		}
 	}
-	return b.String()
+	return true
 }
 
 // isQuote reports whether r is a quotation mark of any script, or looks
@@ -398,18 +413,33 @@ func isQuote(r rune) bool {
 	return unicode.Is(unicode.Quotation_Mark, r) || strings.ContainsRune(quoteLookalikes, r)
 }
 
-const quoteLookalikes = "`\u00b4\u02b9\u02ba\u02bb\u02bc\u02bd\u02be\u02bf\u02c8\u02ca\u02cb\u02d9\u02dd\u02ee\u02f4\u02f5\u02f6" +
-	"\u0374\u0384\u0559\u055a\u055b\u055d\u05f3\u05f4\u07f4\u07f5" +
-	"\u1cd3\u1fbd\u1fbf\u1fef\u1ffd\u1ffe\u2032\u2033\u2034\u2035\u2036\u2037\u2057\u275b\u275c\u275d\u275e\u275f\u2760\u2e2f\u3003" +
+const quoteLookalikes = "`\u00a8\u00b4\u02b9\u02ba\u02bb\u02bc\u02bd\u02be\u02bf\u02c8\u02ca\u02cb\u02d9\u02dd\u02ee\u02f4\u02f5\u02f6" +
+	"\u0374\u0384\u0385\u0559\u055a\u055b\u055d\u05f3\u05f4\u07f4\u07f5" +
+	"\u1426\u1cd3\u1fbd\u1fbf\u1fef\u1ffd\u1ffe\u2032\u2033\u2034\u2035\u2036\u2037\u2057\u275b\u275c\u275d\u275e\u275f\u2760\u2e2f\u3003" +
 	"\ua78b\ua78c\uff40\U0001f676\U0001f677\U0001f678"
 
-// allVisible reports whether a person can see all of s. An accent on a
-// space, or on nothing, can look like a quotation mark or like dirt.
+// maxMarks is how many accents a character may carry. A pile of them covers
+// the lines around it.
+const maxMarks = 3
+
+// allVisible reports whether a person can see all of s, and where one part
+// ends and the next begins: two spaces in a row look like one, and an accent
+// on a space, or on nothing, like a quotation mark or like dirt.
 func allVisible(s string) bool {
-	prev := ' '
+	if !utf8.ValidString(s) {
+		return false
+	}
+	prev, marks := rune(0), 0
 	for _, r := range s {
-		if r != ' ' && !visible(r) || prev == ' ' && unicode.Is(unicode.M, r) {
+		if r == ' ' && prev == ' ' || r != ' ' && !visible(r) {
 			return false
+		}
+		if unicode.Is(unicode.M, r) {
+			if marks++; marks > maxMarks || prev == ' ' || prev == 0 {
+				return false
+			}
+		} else {
+			marks = 0
 		}
 		prev = r
 	}
@@ -428,5 +458,13 @@ func visible(r rune) bool {
 	case unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
 		return false
 	}
-	return unicode.IsPrint(r)
+	return unicode.IsPrint(r) && !rightToLeft(r)
+}
+
+// rightToLeft reports whether r is in a block of scripts written from right
+// to left. Windows would show the words, numbers and marks around it in
+// another order than they are in.
+func rightToLeft(r rune) bool {
+	return r >= 0x0590 && r <= 0x08FF || r >= 0xFB1D && r <= 0xFDFF || r >= 0xFE70 && r <= 0xFEFF ||
+		r >= 0x10800 && r <= 0x10FFF || r >= 0x1E800 && r <= 0x1EFFF
 }

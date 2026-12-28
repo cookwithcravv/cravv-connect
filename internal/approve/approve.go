@@ -59,6 +59,13 @@ var ErrBlocked = errors.New("too many Windows Hello prompts were not approved: u
 // ErrTooLong refuses a prompt that could not show everything.
 var ErrTooLong = errors.New("Windows Hello cannot show all of this: use the password")
 
+// ErrNotExact refuses a prompt that would show something else than what it
+// is about.
+var ErrNotExact = errors.New("Windows Hello cannot show this text exactly as it is: use the password")
+
+// ErrKilled ends a prompt that was open when the kill switch was turned on.
+var ErrKilled = errors.New("the kill switch was turned on while the prompt was open: start again")
+
 // withNumber puts the number first, so that no text can push it out of sight
 // or show one of its own before it.
 func withNumber(number, text string) string {
@@ -91,6 +98,7 @@ type Service struct {
 	clock   core.Clock
 	lg      audit.Logger
 	store   StateStore
+	kills   func() uint64 // see New
 	timeout time.Duration // PromptTimeout; tests shorten it
 
 	availMu   sync.Mutex // held while Windows is asked, so it is asked once
@@ -116,6 +124,7 @@ type prompt struct {
 	id     string
 	conn   uint64
 	method string
+	kills  uint64 // when it opened
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -126,9 +135,11 @@ type prompt struct {
 	err       error
 }
 
-// New returns the service. State that cannot be read starts it blocked.
-func New(a hello.Asker, clock core.Clock, lg audit.Logger, store StateStore) *Service {
-	s := &Service{asker: a, clock: clock, lg: lg, store: store, timeout: PromptTimeout, prompts: map[string]*prompt{}, refused: map[string]refusal{}}
+// New returns the service. State that cannot be read starts it blocked. kills
+// counts how often the kill switch was turned on: an answer to a prompt from
+// before that does not count.
+func New(a hello.Asker, clock core.Clock, lg audit.Logger, store StateStore, kills func() uint64) *Service {
+	s := &Service{asker: a, clock: clock, lg: lg, store: store, kills: kills, timeout: PromptTimeout, prompts: map[string]*prompt{}, refused: map[string]refusal{}}
 	now := clock.Now()
 	if err := s.load(); err != nil {
 		s.st = state{BlockedUntil: now.Add(BlockTime).UnixMilli()}
@@ -275,7 +286,8 @@ func (s *Service) find(conn uint64, id string) (*prompt, error) {
 }
 
 // AskNow shows a prompt without a number and waits for the answer. It is in
-// the same queue and under the same limits. The end of ctx withdraws it.
+// the same queue and under the same limits. The end of ctx withdraws it, and
+// so does the kill switch (ErrKilled).
 func (s *Service) AskNow(ctx context.Context, method, text string) error {
 	if ctx.Err() != nil {
 		return fmt.Errorf("%w: %w", hello.ErrCancelled, ctx.Err())
@@ -311,6 +323,17 @@ func (s *Service) ConnClosed(conn uint64) {
 	s.mu.Unlock()
 	if open != nil {
 		s.withdraw(open)
+	}
+}
+
+// Killed withdraws the open prompt, whoever asked. The kill switch calls it
+// each time it is turned on.
+func (s *Service) Killed() {
+	s.mu.Lock()
+	p := s.active
+	s.mu.Unlock()
+	if p != nil {
+		s.withdraw(p)
 	}
 }
 
@@ -367,7 +390,7 @@ func (s *Service) open(conn uint64, method string, keep bool) (*prompt, error) {
 			delete(s.prompts, id)
 		}
 	}
-	p := &prompt{id: core.NewID(), conn: conn, method: method, done: make(chan struct{})}
+	p := &prompt{id: core.NewID(), conn: conn, method: method, kills: s.kills(), done: make(chan struct{})}
 	p.ctx, p.cancel = context.WithTimeout(context.Background(), s.timeout)
 	s.active = p
 	if keep {
@@ -407,6 +430,9 @@ func (s *Service) run(p *prompt, text string, onApprove func() error) {
 	now := s.clock.Now()
 	var outcome string
 	switch {
+	case s.kills() != p.kills:
+		outcome, err = "killed", ErrKilled
+		s.withdrawnLocked(now)
 	case p.withdrawn:
 		// Also when the person approved in the same moment.
 		outcome, err = "withdrawn", hello.ErrCancelled

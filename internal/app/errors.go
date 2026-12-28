@@ -60,6 +60,8 @@ func init() {
 		{hello.ErrBusy, ipc.KindHelloBusy},
 		{approve.ErrBlocked, ipc.KindHelloBlocked},
 		{approve.ErrTooLong, ipc.KindHelloTooLong},
+		{approve.ErrNotExact, ipc.KindHelloTooLong},
+		{approve.ErrKilled, ipc.KindApprovalChanged},
 		{daemon.ErrKilledSince, ipc.KindApprovalChanged},
 		{api.ErrApprovalChanged, ipc.KindApprovalChanged},
 		{daemon.ErrFolderMoved, ipc.KindApprovalChanged},
