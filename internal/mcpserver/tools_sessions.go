@@ -8,6 +8,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/present"
+	"github.com/cookwithcravv/cravv-connect/internal/shellarg"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -79,9 +80,11 @@ const (
 		"handle what arrived, and start the listener again. Start it again after every exit."
 	ListenerNextStdin = "Start the listener command as a background command and write the wake_token to its stdin, never as an argument. " +
 		"It exits with one line when something arrives; then call check_inbox and start it again. If you cannot run background commands, call wait_for_message instead."
-	// listenerNextWait and listenerNextPath are for Windows only.
+	// The others are for Windows only.
 	listenerNextWait = "There is no listener command for this chat: the path of cravv-connect or of its data folder has characters that PowerShell and Git Bash read differently. " +
 		"Instead, call wait_for_message, and call it again while you wait. When something arrives, call check_inbox (and review_pending when it says so) and handle it."
+	listenerNextOnce = " This command goes through powershell, so Claude Code asks the user before it runs. " +
+		"Tell the user to allow it once, not always: a lasting rule for powershell would let you run anything."
 	listenerNextPath = " The plain cravv-connect command does not start this installation from here. If cravv-connect was installed a moment ago, " +
 		"tell the user to reopen VS Code or the terminal, so that it sees the new PATH, and then to share this chat again."
 )
@@ -95,6 +98,9 @@ func (s *Session) ListenerNext(haveCommand bool) string {
 	next := listenerNextWait
 	if haveCommand {
 		next = present.ForOS(ListenerNext, s.goos)
+	}
+	if _, plain := shellarg.WindowsProgram(s.listenerProgram); s.goos == "windows" && haveCommand && s.listenerProgram != "" && !plain {
+		next += listenerNextOnce // see ListenerCommand
 	}
 	if s.goos == "windows" && s.listenerProgram != "" && s.listenerProgram != plainProgram {
 		next += listenerNextPath

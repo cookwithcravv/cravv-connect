@@ -49,6 +49,7 @@ func TestListenerCommandPerOS(t *testing.T) {
 
 func TestShareOnWindows(t *testing.T) {
 	const reopen = "reopen VS Code or the terminal"
+	const once = "allow it once, not always: a lasting rule for powershell would let you run anything"
 	for _, tc := range []struct {
 		name, prog  string
 		command     bool
@@ -77,6 +78,10 @@ func TestShareOnWindows(t *testing.T) {
 			}
 			next := out["next"].(string)
 			if strings.Contains(next, reopen) != tc.wantsReopen {
+				t.Errorf("next %q", next)
+			}
+			// Only the command that goes through powershell is asked about.
+			if strings.Contains(next, once) != (tc.name == "a folder with a space") {
 				t.Errorf("next %q", next)
 			}
 			listener, has := out["listener"]

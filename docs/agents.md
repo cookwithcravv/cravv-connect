@@ -135,7 +135,9 @@ differences:
   When `cravv-connect` is not on the `PATH` yet and its folder needs quotes
   (a user name with a space), the command goes through another PowerShell:
   `powershell -NoProfile -NonInteractive -Command "& 'C:/Users/Jo Smith/...'"`.
-  The allow rules do not cover that one, so Claude Code asks first.
+  The allow rules do not cover that one, so Claude Code asks first. **Allow it
+  once, not always**: a lasting rule for `powershell` would let the agent run
+  anything. After you reopen VS Code or the terminal, the plain command is used.
   Some paths have no such form: a path with `$`, a backtick or a double
   quote, or a network path. Then `session_share` returns no listener command
   and the chat uses `wait_for_message`.
