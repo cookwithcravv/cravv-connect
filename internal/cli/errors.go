@@ -36,7 +36,8 @@ const foreignPipeText = "another user's program on this PC holds the name of cra
 
 // noAnswerText is ipc.ErrNoAnswer for people.
 const noAnswerText = "the daemon's local connection exists, but nothing answers on it: the daemon is starting or hangs. " +
-	"Try again in a few seconds. If that does not help, end cravv-connect.exe in Task Manager."
+	"Try again in a few seconds. If that does not help, end cravv-connect.exe in Task Manager. " +
+	"If it is not listed there, another program holds the connection's name: restart the PC."
 
 // userMessage returns the text shown for err on stderr.
 func userMessage(err error) string {

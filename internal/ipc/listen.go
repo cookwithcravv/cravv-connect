@@ -14,9 +14,11 @@ var ErrAlreadyRunning = errors.New("daemon already running")
 // unix socket nor a named pipe (an in-process net.Pipe): it has no peer process.
 var errNoPeerProcess = errors.New("not a socket or named pipe")
 
-// ErrNoAnswer is returned when something of this user holds the daemon's local
-// connection but does not accept: a daemon that is starting, or one that
-// hangs. It happens only on Windows; a unix socket queues the client.
+// ErrNoAnswer is returned when something holds the daemon's local connection
+// but does not accept. Most likely that is a daemon that is starting, or one
+// that hangs. Whose it is stays unknown: the owner can be checked only once
+// connected, so it may be another user's program too. Nothing was sent to it.
+// It happens only on Windows; a unix socket queues the client.
 var ErrNoAnswer = errors.New("cravv-connect's local connection exists, but nothing answers on it")
 
 // ErrForeignPipe is returned by Dial and Listen when a program of another user
