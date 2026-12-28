@@ -350,13 +350,14 @@ func TestDOSPath(t *testing.T) {
 
 func TestRealPathWindows(t *testing.T) {
 	base := realPath(t, t.TempDir())
-	target := writeFile(t, base, "a long folder name/File.txt")
+	// Both names are too long for 8.3, so each has a short name of its own.
+	target := writeFile(t, base, "a long folder name/A long File.txt")
 	dir := filepath.Dir(target)
 	junction(t, filepath.Join(base, "j"), dir)
 	for in, want := range map[string]string{
-		filepath.Join(base, "j"):             dir,
-		filepath.Join(base, "j", "file.TXT"): target,
-		strings.ToLower(target):              target,
+		filepath.Join(base, "j"):                    dir,
+		filepath.Join(base, "j", "a long file.TXT"): target,
+		strings.ToLower(target):                     target,
 	} {
 		if got, err := RealPath(in); err != nil || got != want {
 			t.Errorf("RealPath(%q) = %q, %v; want %q", in, got, err, want)
