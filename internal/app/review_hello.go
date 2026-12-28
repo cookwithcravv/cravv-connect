@@ -29,9 +29,11 @@ func (a review) Hello(ctx context.Context, sessionID, item string) (ipc.ReviewDe
 
 // describeItem is the prompt for a decision asked for in a chat. There is no
 // number to compare, since the chat's model controls what the chat shows. So
-// the text says everything about the item, or there is no prompt: what is
-// decided, for whom and at what level in our words, then what the other side
-// wrote, up to the end.
+// the text says what is decided, for whom and at what level in our words, then
+// what the other side wrote, in full and up to the end, or there is no prompt.
+// Only the names of a task's files may be missing: when they cannot be shown
+// exactly or do not fit, the text says how many there are and that they are not
+// shown.
 func (a approvals) describeItem(ctx context.Context, req daemon.DecisionRequest, perm core.Permission) (string, error) {
 	l := req.Link
 	from, err := a.remote(ctx, l.Peer, l.RemoteName)
