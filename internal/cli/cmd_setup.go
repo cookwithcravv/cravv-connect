@@ -130,25 +130,30 @@ func runSetup(ctx context.Context, env *Env, o setupOptions) error {
 
 // checkWindow finds out on Windows, before setup changes anything, whether the
 // daemon can be set up from this window: one with other rights refuses it, and
-// one that hangs would never answer.
+// one that hangs would never answer, but still holds the store.
 func checkWindow(ctx context.Context, env *Env) error {
 	if env.goos() != "windows" {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, setupCheckWait)
 	defer cancel()
-	up, err := daemonAnswers(ctx, env, nil)
-	if err == nil && !up && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	err := askStatus(ctx, env, nil)
+	if errors.Is(err, ipc.ErrNoAnswer) || err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return ipc.ErrNoAnswer
 	}
-	return err
+	return unreachable(err)
 }
 
 // stopForReset stops a running daemon before init writes the new relay; it
 // is called only after the new relay answers and was confirmed. A daemon that
 // could not be started again is not stopped.
 func (s *setup) stopForReset() error {
-	if !s.resetting || !daemonUp(s.ctx, s.env) {
+	if !s.resetting {
+		return nil
+	}
+	if err := askStatus(s.ctx, s.env, nil); errors.Is(err, ipc.ErrNoAnswer) {
+		return err // it may hang since checkWindow
+	} else if err != nil {
 		return nil
 	}
 	if err := canInstall(s.env); err != nil {

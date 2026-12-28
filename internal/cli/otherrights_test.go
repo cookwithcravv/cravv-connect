@@ -194,3 +194,27 @@ func TestStartMeetsASilentDaemon(t *testing.T) {
 type silentStart struct{ *signInEntry }
 
 func (silentStart) Start(context.Context) error { return nil }
+
+// A daemon that hangs still holds the store. A reset must not write a new
+// configuration under it, whether it hangs from the start or only later.
+func TestResetStopsAtASilentDaemon(t *testing.T) {
+	const other = "https://other.example.com"
+	for _, answers := range []int{0, 1} {
+		r := newSetupRig(t, connected)
+		r.configure(t, "https://relay.example.com")
+		r.daemon.up()
+		r.sys.healthy[other] = true
+		r.env.GOOS = "windows"
+		dial, left := r.env.Dial, answers
+		r.env.Dial = func(ctx context.Context) (Caller, error) {
+			if left--; left < 0 {
+				return nil, ipc.ErrNoAnswer
+			}
+			return dial(ctx)
+		}
+		code := r.run("--yes", "--reset", "--relay", other, "--no-agents")
+		if code != 1 || r.errb.String() != "error: "+noAnswerText+"\n" || r.config(t).RelayURL != "https://relay.example.com" || len(r.daemon.events) != 0 {
+			t.Errorf("%d answers: %d %q, relay %s, service %v", answers, code, r.errb.String(), r.config(t).RelayURL, r.daemon.events)
+		}
+	}
+}
