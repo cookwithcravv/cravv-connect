@@ -626,6 +626,84 @@ func TestInstallPs1StagedFilesVanish(t *testing.T) {
 	})
 }
 
+// patchScript changes one line of the script this PC gets, to stage what no
+// test can time from outside.
+func (p *pc) patchScript(line, patched string) {
+	p.t.Helper()
+	b, _ := p.r.file("script/install.ps1")
+	if n := bytes.Count(b, []byte(line+"\n")); n != 1 {
+		p.t.Fatalf("install.ps1 has %q %d times", line, n)
+	}
+	p.r.set("script/install.ps1", bytes.Replace(b, []byte(line), []byte(patched), 1))
+}
+
+// recordLine notes that a program was put in place.
+const recordLine = "$placed += $program"
+
+// When a program cannot be put back, its previous version stays in the folder
+// and the message names the file.
+func TestInstallPs1KeepsWhatItCannotPutBack(t *testing.T) {
+	r := newFakeRelease(t, "v1.2.3", "v1.2.3", "v1.0.0")
+	eachPowerShell(t, func(t *testing.T, shell string) {
+		p := newPC(t, shell, r)
+		p.mustInstall("CRAVV_VERSION=v1.0.0")
+		// The second program fails, and a file is in the way of the first.
+		p.patchScript(recordLine, recordLine+`
+if ($program -eq 'cravv-connect-background.exe') { [IO.File]::WriteAllText("$main.$id.new", ''); throw 'injected' }`)
+		// Even for someone whose warnings stop scripts.
+		res := p.powershell([]string{"-Command", "$WarningPreference = 'Stop'\n" + piped})
+		if res.code == 0 {
+			t.Error("reported success")
+		}
+		wantText(t, res.stderr, "install.ps1: cannot replace the programs in ", "injected")
+		old := slices.DeleteFunc(p.files(), func(n string) bool { return slices.Contains(windowsPrograms, n) })
+		if len(old) != 1 || !strings.HasPrefix(old[0], "cravv-connect.exe.") || !strings.HasSuffix(old[0], ".old") {
+			t.Fatalf("besides the programs the folder has %q", old)
+		}
+		b, err := os.ReadFile(filepath.Join(p.dir, old[0]))
+		if err != nil || !bytes.Equal(b, fakeProgram(t, "v1.0.0")) {
+			t.Errorf("the kept file is not the previous version (%v)", err)
+		}
+		// PowerShell wraps warnings anywhere.
+		wantText(t, strings.Join(strings.Fields(res.stdout+res.stderr), ""), old[0])
+		for _, name := range windowsPrograms[1:] {
+			if out, err := exec.Command(filepath.Join(p.dir, name)).Output(); err != nil || !strings.HasSuffix(string(out), " v1.0.0\n") {
+				t.Errorf("%s: %v %q", name, err, out)
+			}
+		}
+	})
+}
+
+// Stopped right after a program was put in place, before that was noted.
+func TestInstallPs1StoppedBeforeTheRecord(t *testing.T) {
+	r := newFakeRelease(t, "v1.2.3", "v1.2.3", "v1.0.0")
+	eachPowerShell(t, func(t *testing.T, shell string) {
+		p := newPC(t, shell, r)
+		p.mustInstall("CRAVV_VERSION=v1.0.0")
+		p.patchScript(recordLine, "throw 'injected'")
+		if res := p.install(); res.code == 0 {
+			t.Error("reported success")
+		}
+		p.wantPrograms("v1.0.0")
+	})
+}
+
+// The lock ends with the run, even when the cleanup fails: the session may
+// stay open for days.
+func TestInstallPs1ReleasesTheLock(t *testing.T) {
+	r := newFakeRelease(t, "v1.2.3", "v1.2.3")
+	eachPowerShell(t, func(t *testing.T, shell string) {
+		p := newPC(t, shell, r)
+		p.mustInstall()
+		p.setDaemon("running", "")
+		p.patchScript("Say 'Starting the daemon again...'", "throw 'injected'")
+		lock := filepath.Join(p.dir, "install.lock")
+		res := p.powershell([]string{"-Command", strings.Replace(piped, "exit 1", `Write-Host "locked: $([IO.File]::Exists($env:TEST_LOCK))"; exit 1`, 1)}, "TEST_LOCK="+lock)
+		wantText(t, res.stderr, "injected")
+		wantText(t, res.stdout, "locked: False")
+	})
+}
+
 // A second installer stops before it touches anything, and the first one
 // finishes.
 func TestInstallPs1TwoAtOnce(t *testing.T) {

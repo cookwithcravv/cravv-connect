@@ -26,6 +26,8 @@
 & {
     Set-StrictMode -Version 2.0
     $ErrorActionPreference = 'Stop'
+    # A warning must not end this script halfway, whatever the session says.
+    $WarningPreference = 'Continue'
 
     function Say([string]$text) { Write-Host $text }
     function Die([string]$text) { throw "install.ps1: $text" }
@@ -224,91 +226,101 @@ public static extern uint GetLongPathNameW(string path, System.Text.StringBuilde
         Die "cannot lock ${dir}. Is another install running? ($($_.Exception.GetBaseException().Message))"
     }
     try {
-        $upgrade = [IO.File]::Exists($main)
-        # Only the three programs are taken from the archive, by their exact
-        # names, so no path in it can point elsewhere. They are written next to
-        # their final place, and nothing is replaced until all three are there.
-        Add-Type -AssemblyName System.IO.Compression
-        $archive = New-Object IO.Compression.ZipArchive($zip)
-        foreach ($program in $programs) {
-            $entries = @($archive.Entries | Where-Object { $_.FullName -ceq "$name/$program" })
-            if ($entries.Count -ne 1) { Die "the archive has no $program" }
-            $from = $entries[0].Open()
-            $to = [IO.File]::Create([IO.Path]::Combine($dir, "$program.$id.new"))
-            try { $from.CopyTo($to) } finally { $to.Dispose(); $from.Dispose() }
-        }
-
-        if ($upgrade) {
-            try {
-                $status = Invoke-Daemon $main 'status'
-                $wasRunning = $status.Code -eq 0 -and $status.Text -match '(?m)^Daemon is running'
-                $statusUnknown = -not $wasRunning -and ($status.Code -ne 0 -or $status.Text -notmatch '(?m)^Daemon is not running')
-            } catch {
-                $statusUnknown = $true
-            }
-        }
-        if ($wasRunning) {
-            Say 'Stopping the daemon...'
-            $stop = Invoke-Daemon $main 'stop'
-            if ($stop.Code -ne 0) { Die "the daemon did not stop, so nothing was replaced: $($stop.Text)" }
-        } elseif ($statusUnknown) {
-            # A failed status is no proof that no daemon runs: stop tells. If
-            # that fails too, the update goes on, since it may be the repair,
-            # and the person is told below.
-            try {
-                $stop = Invoke-Daemon $main 'stop'
-                $wasRunning = $stop.Code -eq 0 -and $stop.Text -match '(?m)^Daemon stopped'
-                $statusUnknown = $stop.Code -ne 0
-            } catch { }
-        }
-
-        # Windows locks a running program but lets it be renamed: the old file
-        # moves aside, and goes at the next update if it is still in use now.
-        $swapping = $true
         try {
+            $upgrade = [IO.File]::Exists($main)
+            # Only the three programs are taken from the archive, by their exact
+            # names, so no path in it can point elsewhere. They are written next to
+            # their final place, and nothing is replaced until all three are there.
+            Add-Type -AssemblyName System.IO.Compression
+            $archive = New-Object IO.Compression.ZipArchive($zip)
             foreach ($program in $programs) {
-                $target = [IO.Path]::Combine($dir, $program)
-                if ([IO.File]::Exists($target)) { [IO.File]::Move($target, "$target.$id.old") }
-                [IO.File]::Move("$target.$id.new", $target)
-                $placed += $program
+                $entries = @($archive.Entries | Where-Object { $_.FullName -ceq "$name/$program" })
+                if ($entries.Count -ne 1) { Die "the archive has no $program" }
+                $from = $entries[0].Open()
+                $to = [IO.File]::Create([IO.Path]::Combine($dir, "$program.$id.new"))
+                try { $from.CopyTo($to) } finally { $to.Dispose(); $from.Dispose() }
             }
-        } catch {
-            Die "cannot replace the programs in $dir, so the previous ones were kept: $($_.Exception.GetBaseException().Message)"
-        }
-        $installed = $true
-    } finally {
-        # Also reached on Ctrl+C. Only what this run moved is moved back: a
-        # program it did not put in place is never touched.
-        if ($swapping -and -not $installed) {
-            foreach ($program in $programs) {
-                $target = [IO.Path]::Combine($dir, $program)
+
+            if ($upgrade) {
                 try {
-                    if ($placed -contains $program) { [IO.File]::Move($target, "$target.$id.new") }
-                    if ([IO.File]::Exists("$target.$id.old")) { [IO.File]::Move("$target.$id.old", $target) }
+                    $status = Invoke-Daemon $main 'status'
+                    $wasRunning = $status.Code -eq 0 -and $status.Text -match '(?m)^Daemon is running'
+                    $statusUnknown = -not $wasRunning -and ($status.Code -ne 0 -or $status.Text -notmatch '(?m)^Daemon is not running')
                 } catch {
-                    Write-Warning "Could not put back ${target}: $($_.Exception.GetBaseException().Message)"
+                    $statusUnknown = $true
                 }
             }
-        }
-        # Leftovers of this run and of earlier ones. Files still in use stay.
-        foreach ($file in [IO.Directory]::GetFiles($dir)) {
-            if ([IO.Path]::GetFileName($file) -match '\Acravv-(connect|connect-background|relay)\.exe\.[0-9a-f]{32}\.(old|new)\z') {
-                # An .old file whose program is missing is the only copy left.
-                if ($file.EndsWith('.old') -and -not [IO.File]::Exists($file.Substring(0, $file.Length - 37))) { continue }
-                try { [IO.File]::Delete($file) } catch { }
+            if ($wasRunning) {
+                Say 'Stopping the daemon...'
+                $stop = Invoke-Daemon $main 'stop'
+                if ($stop.Code -ne 0) { Die "the daemon did not stop, so nothing was replaced: $($stop.Text)" }
+            } elseif ($statusUnknown) {
+                # A failed status is no proof that no daemon runs: stop tells. If
+                # that fails too, the update goes on, since it may be the repair,
+                # and the person is told below.
+                try {
+                    $stop = Invoke-Daemon $main 'stop'
+                    $wasRunning = $stop.Code -eq 0 -and $stop.Text -match '(?m)^Daemon stopped'
+                    $statusUnknown = $stop.Code -ne 0
+                } catch { }
             }
-        }
-        if ($wasRunning) {
-            Say 'Starting the daemon again...'
-            $problem = ''
+
+            # Windows locks a running program but lets it be renamed: the old file
+            # moves aside, and goes at the next update if it is still in use now.
+            $swapping = $true
             try {
-                $start = Invoke-Daemon $main 'start'
-                if ($start.Code -ne 0) { $problem = $start.Text }
+                foreach ($program in $programs) {
+                    $target = [IO.Path]::Combine($dir, $program)
+                    if ([IO.File]::Exists($target)) { [IO.File]::Move($target, "$target.$id.old") }
+                    [IO.File]::Move("$target.$id.new", $target)
+                    $placed += $program
+                }
             } catch {
-                $problem = $_.Exception.GetBaseException().Message
+                Die "cannot replace the programs in $dir, so the previous ones are put back: $($_.Exception.GetBaseException().Message)"
             }
-            if ($problem) { Write-Warning "The daemon did not start again. Run: cravv-connect daemon start`n$problem" }
+            $installed = $true
+        } finally {
+            # Also reached on Ctrl+C. Only what this run moved is moved back: a
+            # program it did not put in place is never touched. When its old
+            # file moved aside and there is a program again, this run placed it,
+            # even if it was stopped before it could note that.
+            if ($swapping -and -not $installed) {
+                foreach ($program in $programs) {
+                    $target = [IO.Path]::Combine($dir, $program)
+                    $old = "$target.$id.old"
+                    try {
+                        if ($placed -contains $program -or ([IO.File]::Exists($old) -and [IO.File]::Exists($target))) { [IO.File]::Move($target, "$target.$id.new") }
+                        if ([IO.File]::Exists($old)) { [IO.File]::Move($old, $target) }
+                    } catch {
+                        $where = ''
+                        if ([IO.File]::Exists($old)) { $where = " Its previous version is $old" }
+                        Write-Warning "Could not put back $target ($($_.Exception.GetBaseException().Message)).$where"
+                    }
+                }
+            }
+            # Leftovers of this run and of earlier ones. Files still in use stay.
+            foreach ($file in [IO.Directory]::GetFiles($dir)) {
+                if ([IO.Path]::GetFileName($file) -match '\Acravv-(connect|connect-background|relay)\.exe\.[0-9a-f]{32}\.(old|new)\z') {
+                    # What could not be put back stays.
+                    if (-not $installed -and $file.EndsWith(".$id.old")) { continue }
+                    # An .old file whose program is missing is the only copy left.
+                    if ($file.EndsWith('.old') -and -not [IO.File]::Exists($file.Substring(0, $file.Length - 37))) { continue }
+                    try { [IO.File]::Delete($file) } catch { }
+                }
+            }
+            if ($wasRunning) {
+                Say 'Starting the daemon again...'
+                $problem = ''
+                try {
+                    $start = Invoke-Daemon $main 'start'
+                    if ($start.Code -ne 0) { $problem = $start.Text }
+                } catch {
+                    $problem = $_.Exception.GetBaseException().Message
+                }
+                if ($problem) { Write-Warning "The daemon did not start again. Run: cravv-connect daemon start`n$problem" }
+            }
         }
+    } finally {
         $lock.Dispose()
         # Fails, as it should, when the folder is not empty.
         if ($newDir -and -not $installed) { try { [IO.Directory]::Delete($dir) } catch { } }
