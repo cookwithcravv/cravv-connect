@@ -39,19 +39,20 @@ jobs:
       - name: Vet
         run: go vet ./...
       # Windows PowerShell looks through all modules for the first command that
-      # is not loaded, and saves the result 10 seconds later. The ARM image has
-      # no such list, and the processes our tests start end before that: each of
-      # them would need 20 seconds more.
+      # is not loaded, and saves what it found about 10 seconds later. The ARM
+      # image comes without that, and the processes our tests start end sooner:
+      # each of them would take 22 seconds instead of half a second.
       - name: Let Windows PowerShell list its modules once
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $list = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Microsoft\Windows\PowerShell\ModuleAnalysisCache'
-          "saved before: $(Test-Path $list)"
           $null = Get-Command Invoke-RestMethod
-          for ($i = 0; $i -lt 90 -and -not (Test-Path $list); $i++) { Start-Sleep 1 }
-          "saved after $i s: $(Test-Path $list)"
-          "a new process now needs $([int](Measure-Command { powershell.exe -NoProfile -Command 'Write-Host x' }).TotalMilliseconds) ms"
+          foreach ($try in 1..5) {
+            Start-Sleep 12
+            $ms = [int](Measure-Command { powershell.exe -NoProfile -Command 'Write-Host x' }).TotalMilliseconds
+            "a new process needs $ms ms"
+            if ($ms -lt 5000) { break }
+          }
       - name: Test
         if: runner.os != 'Windows'
         run: go test ./... -race -count=1
