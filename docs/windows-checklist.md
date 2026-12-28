@@ -161,9 +161,10 @@ able to approve something you cannot read.
       prompt closes. Approving it, if it is still there, changes nothing.
 - [ ] Over Remote Desktop, if you use it: note whether a prompt appears. If
       not, the password works.
-- [ ] Last, because it turns prompts off for a while: cancel 3 prompts in a
-      row. The next request shows no prompt and asks for the password. After 15
-      minutes, prompts come back. (Do 1.7 in the meantime.)
+- [ ] Last, because it turns prompts off for a while: approve one prompt first,
+      then cancel 3 in a row. (A prompt left open for 2 minutes counts as one
+      of the 3.) The next request shows no prompt and asks for the password.
+      After 15 minutes, prompts come back. (Do 1.7 in the meantime.)
 
 ### 1.7 The password
 
@@ -243,11 +244,16 @@ PowerShell window.
 - [ ] The commands under "Check a Windows release" in the README work in
       Windows PowerShell 5.1 as they are, with the names of this release. The
       attestation succeeds and `same` is printed three times.
-- [ ] Update once from a window opened with "Run as administrator". Note the
-      process ID of `cravv-connect.exe daemon run` in Task Manager before and
-      after. Either it changes, or the installer says that it could not tell or
-      changed nothing. If the old daemon keeps running and the installer does
-      not say so, report it. Then update again in a normal window.
+- [ ] Only if your own account is an administrator (otherwise Windows asks for
+      another account and installs into that one's profile): update once from a
+      window opened with "Run as administrator". Note the process ID of
+      `cravv-connect.exe daemon run` in Task Manager before and after. Either
+      it changes, or the installer says that it could not tell or changed
+      nothing. If the old daemon keeps running and the installer does not say
+      so, report it.
+- [ ] After that, update again in a normal window. If it says that the daemon
+      did not stop, so nothing was replaced, note the text and run the line
+      again.
 
 ## Part 2: over SSH
 
