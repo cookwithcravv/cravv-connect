@@ -159,3 +159,34 @@ func TestDocsHaveNoEmDashes(t *testing.T) {
 		t.Fatalf("checked only %d Markdown files", checked)
 	}
 }
+
+// docs/security.md says what differs on Windows: how a person approves, the
+// password limit the code really has, and what is not kept out.
+func TestSecurityDocCoversWindows(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../docs/security.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, windows, ok := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n## Windows\n")
+	if !ok {
+		t.Fatal("docs/security.md has no Windows section")
+	}
+	windows, _, _ = strings.Cut(windows, "\n## ")
+	windows = strings.Join(strings.Fields(windows), " ") // whatever the line breaks
+	for _, want := range []string{
+		"Windows Hello",
+		"2 wrong passwords in a row",
+		"30 minutes",
+		"Other programs running as the same Windows user are not kept out",
+		"not code-signed",
+		"docs/windows-checklist.md",
+	} {
+		if !strings.Contains(windows, want) {
+			t.Errorf("the Windows section of docs/security.md lacks %q", want)
+		}
+	}
+	if _, err := os.Stat("../docs/windows-checklist.md"); err != nil {
+		t.Error(err)
+	}
+}

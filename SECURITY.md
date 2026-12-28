@@ -13,7 +13,7 @@ Please do not open a public issue, pull request or discussion for an
 unfixed vulnerability. Include:
 
 - the cravv-connect version (`cravv-connect version`) or commit;
-- your platform (macOS or Linux, arm64 or amd64) and the relay you use
+- your platform (macOS, Linux or Windows, arm64 or amd64) and the relay you use
   (`relay-cf` or `cravv-relay`);
 - what an attacker needs (a paired peer, a relay operator, a local process,
   a message an agent reads) and what they gain;
@@ -33,7 +33,8 @@ fix may ship in a release that also changes behaviour; the
 
 In scope: the `cravv-connect` binary (daemon, CLI, MCP server, web UI,
 hooks), the relays in `relay-cf/` and `cmd/cravv-relay`, the protocols in
-`protocol/`, and `scripts/install.sh`. The threat model, including what is
+`protocol/`, and the installers `scripts/install.sh` and
+`scripts/install.ps1`. The threat model, including what is
 deliberately out of scope (for example other processes running as your own
 user), is in [docs/security.md](docs/security.md). A report that shows the
 threat model is wrong is welcome too.
