@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
@@ -70,19 +69,13 @@ func TestOutboundRefusesHostilePaths(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(proj, "adir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Symlinks: a file link out of the project, a dir link out of the
-	// project, and a link inside the project pointing into a dot-dir.
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	must(os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(proj, "escape.txt")))
-	must(os.Symlink(outside, filepath.Join(proj, "outdir")))
-	must(os.Symlink(filepath.Join(proj, ".git/config"), filepath.Join(proj, "innocent.txt")))
-	must(os.Symlink(filepath.Join(proj, "ok.txt"), filepath.Join(proj, ".sneaky")))
-	must(syscall.Mkfifo(filepath.Join(proj, "pipe"), 0o644))
+	makeFIFO(t, filepath.Join(proj, "pipe"))
 	big := filepath.Join(proj, "huge.bin")
 	f, err := os.Create(big)
 	must(err)
@@ -93,10 +86,6 @@ func TestOutboundRefusesHostilePaths(t *testing.T) {
 		"../outside/secret.txt",
 		filepath.Join(outside, "secret.txt"),
 		"sub/../../outside/secret.txt",
-		"escape.txt",
-		"outdir/secret.txt",
-		"innocent.txt",
-		".sneaky",
 		".git/config",
 		".ssh/known_hosts",
 		"sub/.hidden/notes.txt",
@@ -115,12 +104,27 @@ func TestOutboundRefusesHostilePaths(t *testing.T) {
 		"/etc/passwd",
 	}
 	o := NewOutbound(nil)
-	for _, p := range cases {
-		got, _, err := o.Check(proj, p)
-		if !errors.Is(err, core.ErrPathRefused) {
-			t.Errorf("Check(%q) = %q, %v; want ErrPathRefused", p, got, err)
+	refused := func(t *testing.T, cases ...string) {
+		t.Helper()
+		for _, p := range cases {
+			got, _, err := o.Check(proj, p)
+			if !errors.Is(err, core.ErrPathRefused) {
+				t.Errorf("Check(%q) = %q, %v; want ErrPathRefused", p, got, err)
+			}
 		}
 	}
+	refused(t, cases...)
+	// Symlinks: a file link out of the project, a dir link out of the
+	// project, and a link inside the project pointing into a dot-dir. A
+	// subtest, so that a Windows account without the symlink right skips
+	// only this part.
+	t.Run("symlinks", func(t *testing.T) {
+		symlink(t, filepath.Join(outside, "secret.txt"), filepath.Join(proj, "escape.txt"))
+		symlink(t, outside, filepath.Join(proj, "outdir"))
+		symlink(t, filepath.Join(proj, ".git/config"), filepath.Join(proj, "innocent.txt"))
+		symlink(t, filepath.Join(proj, "ok.txt"), filepath.Join(proj, ".sneaky"))
+		refused(t, "escape.txt", "outdir/secret.txt", "innocent.txt", ".sneaky")
+	})
 	// Exactly at the limit is fine.
 	must(os.Truncate(big, core.MaxFileBytes))
 	if _, _, err := o.Check(proj, "huge.bin"); err != nil {
@@ -151,13 +155,13 @@ func TestOutboundExtraRoots(t *testing.T) {
 		}
 	}
 	// A symlink in the project into an allowed root is fine.
-	if err := os.Symlink(filepath.Join(data, "train.csv"), filepath.Join(proj, "train-link.csv")); err != nil {
-		t.Fatal(err)
-	}
-	got, _, err := o.Check(proj, "train-link.csv")
-	if err != nil || got != realPath(t, filepath.Join(data, "train.csv")) {
-		t.Fatalf("link into allowed root = %q, %v", got, err)
-	}
+	t.Run("symlink", func(t *testing.T) {
+		symlink(t, filepath.Join(data, "train.csv"), filepath.Join(proj, "train-link.csv"))
+		got, _, err := o.Check(proj, "train-link.csv")
+		if err != nil || got != realPath(t, filepath.Join(data, "train.csv")) {
+			t.Fatalf("link into allowed root = %q, %v", got, err)
+		}
+	})
 	// Without the extra root the same file is refused.
 	if _, _, err := NewOutbound(nil).Check(proj, filepath.Join(data, "train.csv")); !errors.Is(err, core.ErrPathRefused) {
 		t.Fatalf("no extra root: err = %v", err)

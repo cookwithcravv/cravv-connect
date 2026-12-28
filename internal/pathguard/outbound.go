@@ -3,6 +3,7 @@
 package pathguard
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,12 +29,16 @@ func refuse(format string, args ...any) error {
 
 // Check returns the cleaned absolute real path of a regular file inside
 // projectDir or an extra root. A relative path is taken relative to
-// projectDir. Symlinks are resolved and the result is checked again, so a
-// link cannot lead outside the roots or into a dot-directory. Every refusal
-// wraps core.ErrPathRefused.
+// projectDir. Symlinks (and junctions on Windows) are resolved and the
+// result is checked again, so a link cannot lead outside the roots or into
+// a dot-directory. Every refusal wraps core.ErrPathRefused.
 func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 	if path == "" {
 		return "", nil, refuse("empty path")
+	}
+	// Before anything touches the disk or rewrites the path.
+	if err := refuseSpecial(path); err != nil {
+		return "", nil, err
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(projectDir, path)
@@ -50,7 +55,7 @@ func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 		if err != nil {
 			continue
 		}
-		real, err := filepath.EvalSymlinks(abs)
+		real, err := RealPath(abs)
 		if err != nil {
 			continue
 		}
@@ -71,13 +76,19 @@ func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 		}
 	}
 
-	real, err := filepath.EvalSymlinks(lexical)
+	real, err := RealPath(lexical)
+	if errors.Is(err, core.ErrPathRefused) {
+		return "", nil, err
+	}
 	if err != nil {
 		return "", nil, refuse("%s cannot be resolved", lexical)
 	}
 	inside := false
 	for _, r := range roots {
-		if rel, ok := within(r.real, real); ok {
+		// filepath.Rel ignores case on Windows, where a folder can still be
+		// case-sensitive. Real paths are spelled as on disk, so compare them
+		// exactly; elsewhere the prefix always matches.
+		if rel, ok := within(r.real, real); ok && strings.HasPrefix(real, r.real) {
 			if err := checkComponents(rel); err != nil {
 				return "", nil, err
 			}
@@ -89,11 +100,11 @@ func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 		return "", nil, refuse("%s is outside the project folder and allowed paths", lexical)
 	}
 
-	fi, err := os.Stat(real)
+	fi, regular, err := inspect(real)
 	if err != nil {
 		return "", nil, refuse("%s cannot be read", lexical)
 	}
-	if !fi.Mode().IsRegular() {
+	if !regular {
 		return "", nil, refuse("%s is not a regular file", lexical)
 	}
 	if fi.Size() > core.MaxFileBytes {
