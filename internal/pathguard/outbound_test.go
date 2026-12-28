@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
@@ -82,7 +81,7 @@ func TestOutboundRefusesHostilePaths(t *testing.T) {
 	must(os.Symlink(outside, filepath.Join(proj, "outdir")))
 	must(os.Symlink(filepath.Join(proj, ".git/config"), filepath.Join(proj, "innocent.txt")))
 	must(os.Symlink(filepath.Join(proj, "ok.txt"), filepath.Join(proj, ".sneaky")))
-	must(syscall.Mkfifo(filepath.Join(proj, "pipe"), 0o644))
+	makeFIFO(t, filepath.Join(proj, "pipe"))
 	big := filepath.Join(proj, "huge.bin")
 	f, err := os.Create(big)
 	must(err)

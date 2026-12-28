@@ -14,6 +14,13 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 )
 
+func makeFIFO(t *testing.T, p string) {
+	t.Helper()
+	if err := syscall.Mkfifo(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestOutboundOpenReturnsCheckedFile(t *testing.T) {
 	proj := t.TempDir()
 	writeFile(t, proj, "src/main.go")
