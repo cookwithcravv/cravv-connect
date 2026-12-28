@@ -105,6 +105,13 @@ func runSetup(ctx context.Context, env *Env, o setupOptions) error {
 		}
 		s.resetting, configured = true, false
 	}
+	// Setup installs the daemon after it wrote the new configuration, so find
+	// out now whether that will work.
+	if !configured {
+		if err := canInstall(env); err != nil {
+			return s.finishReset(cfg, err)
+		}
+	}
 	if jc != nil {
 		err = s.joinFlow(*jc, cfg, configured)
 	} else {
@@ -120,7 +127,7 @@ func (s *setup) stopForReset() error {
 	if !s.resetting || !daemonUp(s.ctx, s.env) {
 		return nil
 	}
-	if err := canStartHere(s.env); err != nil {
+	if err := canInstall(s.env); err != nil {
 		return err
 	}
 	s.stopped = true
@@ -298,6 +305,9 @@ func (s *setup) daemonOnline(install, needRelay bool) (ipc.StatusResult, error) 
 			if !ok {
 				return ipc.StatusResult{}, errors.New("setup needs the daemon: run `cravv-connect daemon install` or `cravv-connect daemon run`")
 			}
+		}
+		if err := canInstall(s.env); err != nil {
+			return ipc.StatusResult{}, err
 		}
 		if err := s.run(newDaemonInstallCmd); err != nil {
 			return ipc.StatusResult{}, err

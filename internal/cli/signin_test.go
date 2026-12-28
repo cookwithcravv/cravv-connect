@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/store"
 	"github.com/spf13/cobra"
 )
 
@@ -24,8 +25,10 @@ type signInEntry struct {
 	installed bool
 	err       error
 	cannot    error // why Start does not work from here
-	off       bool  // turned off in Task Manager
-	problem   error
+	// cannotInstalled is why Start does not work once the entry exists.
+	cannotInstalled error
+	off             bool // turned off in Task Manager
+	problem         error
 
 	mu     sync.Mutex // the fake daemon answers in its own goroutine
 	stop   func()
@@ -64,7 +67,13 @@ func (s *signInEntry) Start(context.Context) error {
 	s.stop = s.fd.serve()
 	return nil
 }
-func (s *signInEntry) CanStart() error            { return s.cannot }
+func (s *signInEntry) CanStart() error {
+	if s.installed && s.cannotInstalled != nil {
+		return s.cannotInstalled
+	}
+	return s.cannot
+}
+func (s *signInEntry) CanInstall(string) error    { return s.cannotInstalled }
 func (s *signInEntry) TurnedOff() bool            { return s.off }
 func (s *signInEntry) Problem() error             { return s.problem }
 func (s *signInEntry) Stop(context.Context) error { return nil }
@@ -218,14 +227,64 @@ func TestOutdatedDaemonIsKeptWhenItCannotRestart(t *testing.T) {
 	}
 }
 
-func TestSetupResetKeepsADaemonThatCannotRestart(t *testing.T) {
+// With its own CRAVV_HOME and no entry a daemon may start over SSH, but not
+// once setup has installed the entry. Setup finds out before it changes
+// anything.
+func TestSetupThatCannotStartAfterInstallChangesNothing(t *testing.T) {
+	const relay = "https://relay.example.com"
+	for name, c := range map[string]struct {
+		args                []string
+		configured, running bool
+		wantErr             string
+	}{
+		"reset":              {[]string{"--reset", "--relay", relay}, true, true, "Nothing changed: this machine still uses relay https://relay.test"},
+		"reset, not running": {[]string{"--reset", "--relay", relay}, true, false, "Nothing changed: this machine still uses relay https://relay.test"},
+		"first setup":        {[]string{"--relay", relay}, false, false, "no desktop session"},
+		"daemon not running": {nil, true, false, "no desktop session"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, env, _ := newSignIn(t)
+			var errb strings.Builder
+			env.Stderr = &errb
+			env.Setup = &fakeSystem{healthy: map[string]bool{relay: true}}
+			env.OpenSettings = func(string) (store.SettingsStore, func() error, error) {
+				return mapSettings{}, func() error { return nil }, nil
+			}
+			e.cannotInstalled = errors.New("no desktop session")
+			cfgPath := filepath.Join(e.fd.home, "config.toml")
+			if !c.configured {
+				if err := os.Remove(cfgPath); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.running {
+				e.Start(context.Background())
+				e.taken()
+			}
+			before, _ := os.ReadFile(cfgPath)
+			if code := Main(append([]string{"setup", "--yes", "--no-agents"}, c.args...), env); code != 1 ||
+				!strings.Contains(errb.String(), "no desktop session") || !strings.Contains(errb.String(), c.wantErr) {
+				t.Fatalf("exit %d, stderr %q", code, errb.String())
+			}
+			e.check(t, "")
+			if after, _ := os.ReadFile(cfgPath); string(after) != string(before) {
+				t.Fatalf("config is now %q", after)
+			}
+			if up := daemonUp(context.Background(), env); up != c.running {
+				t.Fatalf("daemon runs: %v, want %v", up, c.running)
+			}
+		})
+	}
+}
+
+// The last check, right before the stop.
+func TestStopForResetChecksFirst(t *testing.T) {
 	e, env, _ := newSignIn(t)
-	e.installed = true
 	e.Start(context.Background())
 	e.taken()
-	e.cannot = errors.New("no desktop session")
+	e.cannotInstalled = errors.New("no desktop session")
 	s := &setup{ctx: context.Background(), env: env, w: env.Stdout, resetting: true}
-	if err := s.stopForReset(); !errors.Is(err, e.cannot) || s.stopped {
+	if err := s.stopForReset(); !errors.Is(err, e.cannotInstalled) || s.stopped {
 		t.Fatalf("stopForReset = %v, stopped %v", err, s.stopped)
 	}
 	e.check(t, "")

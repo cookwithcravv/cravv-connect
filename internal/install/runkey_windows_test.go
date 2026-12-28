@@ -175,6 +175,30 @@ func TestRunKeyCanStart(t *testing.T) {
 	}
 }
 
+// CanInstall answers for the time after Install, so CRAVV_HOME is no excuse,
+// and it writes nothing.
+func TestRunKeyCanInstall(t *testing.T) {
+	r := testRunKey(t)
+	r.OwnHome = true
+	bin := programs(t, programName, launcherName)
+	if err := r.CanInstall(bin); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.CanInstall(programs(t, programName)); err == nil || !strings.Contains(err.Error(), "is not in") {
+		t.Fatalf("without the launcher: %v", err)
+	}
+	r.OnDesktop = func() (bool, error) { return false, nil }
+	if err := r.CanStart(); err != nil {
+		t.Fatalf("CanStart without an entry: %v", err)
+	}
+	if err := r.CanInstall(bin); err == nil || !strings.Contains(err.Error(), "desktop session") {
+		t.Fatalf("no desktop: %v", err)
+	}
+	if _, err := r.value(); !errors.Is(err, registry.ErrNotExist) {
+		t.Fatalf("CanInstall wrote an entry: %v", err)
+	}
+}
+
 // Another CRAVV_HOME neither uses, replaces nor removes the entry.
 func TestRunKeyOfAnotherHome(t *testing.T) {
 	ctx := context.Background()
@@ -200,7 +224,7 @@ func TestRunKeyOfAnotherHome(t *testing.T) {
 	if err := other.Problem(); err != nil {
 		t.Errorf("Problem = %v", err)
 	}
-	for name, err := range map[string]error{"Install": other.Install(ctx, bin), "Uninstall": other.Uninstall(ctx), "Start": other.Start(ctx)} {
+	for name, err := range map[string]error{"Install": other.Install(ctx, bin), "CanInstall": other.CanInstall(bin), "Uninstall": other.Uninstall(ctx), "Start": other.Start(ctx)} {
 		if err == nil {
 			t.Errorf("%s succeeded", name)
 		}

@@ -13,6 +13,10 @@ type signInService interface {
 	// CanStart returns why the daemon must not or cannot start from here,
 	// with or without an entry.
 	CanStart() error
+	// CanInstall returns why installing the entry for bin and then starting
+	// the daemon would fail. The rules are stricter with an entry, so this can
+	// fail where CanStart does not. It changes nothing.
+	CanInstall(bin string) error
 	// TurnedOff reports whether the user turned the entry off in Windows.
 	TurnedOff() bool
 	// Problem returns why the entry cannot start the daemon; nil without one.
@@ -24,22 +28,30 @@ func signIn(env *Env) (signInService, bool) {
 	return s, ok
 }
 
-// canStartHere returns why startDaemon would be refused, apart from the
-// configuration.
-func canStartHere(env *Env) error {
-	if s, ok := signIn(env); ok {
-		return s.CanStart()
-	}
-	return nil
-}
-
 // canStart returns why startDaemon would fail before it starts anything. Ask
 // before stopping a daemon that is to be started again.
 func canStart(env *Env, paths config.Paths) error {
 	if _, err := config.LoadReady(paths); err != nil {
 		return err
 	}
-	return canStartHere(env)
+	if s, ok := signIn(env); ok {
+		return s.CanStart()
+	}
+	return nil
+}
+
+// canInstall returns why `daemon install` would not get the daemon running.
+// Setup asks before it changes anything. Only Windows has such a check.
+func canInstall(env *Env) error {
+	s, ok := signIn(env)
+	if !ok {
+		return nil
+	}
+	bin, err := serviceBinary(env)
+	if err != nil {
+		return err
+	}
+	return s.CanInstall(bin)
 }
 
 // signInPromise says what happens at the next sign-in, as the end of a

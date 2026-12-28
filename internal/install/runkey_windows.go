@@ -83,27 +83,46 @@ func (r *RunKey) Installed() bool {
 	return err == nil && launcher != ""
 }
 
-// Install writes the entry for the launcher beside bin. It does not start the
-// daemon: the caller first stops one that runs already. There is one entry, so
-// one that belongs to another state folder is not replaced.
-func (r *RunKey) Install(_ context.Context, bin string) error {
+// newEntry returns the entry Install writes for the launcher beside bin.
+// There is one entry, so one that belongs to another state folder is not
+// replaced.
+func (r *RunKey) newEntry(bin string) (string, error) {
 	dir := filepath.Dir(bin)
 	if !strings.EqualFold(filepath.Base(bin), programName) {
-		return fmt.Errorf("the program must be named %s to start at sign-in, not %s", programName, filepath.Base(bin))
+		return "", fmt.Errorf("the program must be named %s to start at sign-in, not %s", programName, filepath.Base(bin))
 	}
 	launcher := filepath.Join(dir, launcherName)
 	if fi, err := os.Stat(launcher); err != nil || !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s is not in %s; it starts the daemon at sign-in and comes with every release, so install cravv-connect again", launcherName, dir)
+		return "", fmt.Errorf("%s is not in %s; it starts the daemon at sign-in and comes with every release, so install cravv-connect again", launcherName, dir)
 	}
 	cmd, err := startupCommand(launcher, r.Cfg.CravvHome)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, other, err := r.entry(); err != nil {
-		return err
+		return "", err
 	} else if other != "" {
-		return fmt.Errorf("Windows already starts the daemon with the state folder %s at sign-in, and there can be only one; "+
+		return "", fmt.Errorf("Windows already starts the daemon with the state folder %s at sign-in, and there can be only one; "+
 			"to change that, first run `cravv-connect daemon uninstall` with CRAVV_HOME set to that folder", other)
+	}
+	return cmd, nil
+}
+
+// CanInstall returns why Install for bin, or Start after it, would fail.
+func (r *RunKey) CanInstall(bin string) error {
+	if err := r.checkDesktop(); err != nil {
+		return err
+	}
+	_, err := r.newEntry(bin)
+	return err
+}
+
+// Install writes the entry for the launcher beside bin. It does not start the
+// daemon: the caller first stops one that runs already.
+func (r *RunKey) Install(_ context.Context, bin string) error {
+	cmd, err := r.newEntry(bin)
+	if err != nil {
+		return err
 	}
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, r.Key, registry.SET_VALUE)
 	if err != nil {
@@ -146,20 +165,28 @@ func (r *RunKey) CanStart() error {
 		return err
 	}
 	if launcher != "" || !r.OwnHome {
-		onDesktop := r.OnDesktop
-		if onDesktop == nil {
-			onDesktop = inDesktopSession
-		}
-		ok, err := onDesktop()
-		if err != nil {
-			return fmt.Errorf("check for a desktop session: %w", err)
-		}
-		if !ok {
-			return errors.New("this terminal is not in a Windows desktop session (SSH, for example), and Windows Hello needs the daemon in one; " +
-				"run `cravv-connect daemon start` in a terminal on the PC itself")
+		if err := r.checkDesktop(); err != nil {
+			return err
 		}
 	}
 	return checkPrograms(launcher)
+}
+
+// checkDesktop returns an error outside a desktop session.
+func (r *RunKey) checkDesktop() error {
+	onDesktop := r.OnDesktop
+	if onDesktop == nil {
+		onDesktop = inDesktopSession
+	}
+	ok, err := onDesktop()
+	if err != nil {
+		return fmt.Errorf("check for a desktop session: %w", err)
+	}
+	if !ok {
+		return errors.New("this terminal is not in a Windows desktop session (SSH, for example), and Windows Hello needs the daemon in one; " +
+			"run this command in a terminal on the PC itself")
+	}
+	return nil
 }
 
 // Problem returns why the entry cannot start the daemon.
