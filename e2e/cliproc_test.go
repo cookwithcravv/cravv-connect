@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,10 +32,6 @@ func cliProcessMain() {
 // result channel. A process still running when the test ends is killed.
 func (n *Node) ProcessCLI(args ...string) <-chan CLIRun {
 	n.t.Helper()
-	// The command line finds the daemon at $CRAVV_HOME/daemon.sock.
-	if err := os.Symlink(n.Paths.Socket, filepath.Join(n.Dir, "daemon.sock")); err != nil && !errors.Is(err, os.ErrExist) {
-		n.t.Fatal(err)
-	}
 	self, err := os.Executable()
 	if err != nil {
 		n.t.Fatal(err)

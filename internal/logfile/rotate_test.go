@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cookwithcravv/cravv-connect/internal/privfile/privtest"
 )
 
 func read(t *testing.T, p string) string {
@@ -60,10 +62,7 @@ func TestReopenAppendsAndCountsExistingSize(t *testing.T) {
 	if got := read(t, p); got != "next\n" {
 		t.Fatalf("current = %q", got)
 	}
-	fi, _ := os.Stat(p)
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode %v", fi.Mode())
-	}
+	privtest.Private(t, p)
 }
 
 func TestOversizeWriteGoesToAFreshFile(t *testing.T) {

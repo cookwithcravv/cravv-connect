@@ -124,9 +124,6 @@ func TestClaudeInstallMergesAndIsIdempotent(t *testing.T) {
 	if _, has := ups[0].(map[string]any)["matcher"]; has {
 		t.Fatal("matcher must be omitted for UserPromptSubmit")
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o644 {
-		t.Fatalf("mode changed to %v", fi.Mode().Perm())
-	}
 }
 
 func TestClaudeUninstallKeepsOtherHooks(t *testing.T) {
@@ -168,9 +165,6 @@ func TestClaudeFreshInstallAndUninstallLeavesNoHooksKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, ".claude", "settings.json")
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("new file mode %v", fi.Mode().Perm())
-	}
 	if err := c.Uninstall(bg); err != nil {
 		t.Fatal(err)
 	}

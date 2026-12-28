@@ -59,7 +59,7 @@ func TestReleaseWorkflowStampsTheVersion(t *testing.T) {
 	if m == nil {
 		t.Fatal("release.yml does not stamp the version with -X <variable>=${TAG}")
 	}
-	bin := filepath.Join(t.TempDir(), "cravv-connect")
+	bin := filepath.Join(t.TempDir(), "cravv-connect.exe") // Windows only runs it with the ending
 	build := exec.Command("go", "build", "-ldflags", "-X "+m[1]+"=v9.9.9-test", "-o", bin, ".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -159,38 +159,27 @@ func TestCIFormatsAllGoFiles(t *testing.T) {
 	}
 }
 
-// CI runs on Windows too, for the packages that build there, and on the
-// branch the Windows work happens on. The probe builds for both processors.
-func TestCIWindowsJob(t *testing.T) {
+// CI vets and tests every package on Windows too, for both processors, and
+// runs on the branch the Windows work happens on.
+func TestCICoversWindows(t *testing.T) {
 	b, err := os.ReadFile("../../.github/workflows/ci.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	wf := string(b)
-	if want := "branches: [main, windows-support]"; !strings.Contains(wf, want) {
-		t.Errorf("ci.yml lacks %s", want)
-	}
-	_, job, ok := strings.Cut(wf, "\n  windows:\n")
-	if !ok {
-		t.Fatal("ci.yml has no windows job")
-	}
-	job, _, _ = strings.Cut(job, "\n  relay-cf:\n")
+	job, _, _ := strings.Cut(string(b), "\n  relay-cf:\n")
 	for _, want := range []string{
-		"runs-on: windows-2025",
+		"branches: [main, windows-support]",
+		"runner: [ubuntu-24.04, macos-15, windows-2025]",
 		"shell: bash",
+		"run: go vet ./...",
+		"run: go test ./... -race -count=1",
 		// The release binaries are built without cgo on Windows.
-		`CGO_ENABLED: "0"`,
-		"./internal/auth ./internal/hello ./internal/winrt",
-		`run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"`,
-		"go vet $PACKAGES",
-		"go test $PACKAGES",
-		"go test ./internal/daemon -count=1 -run '^Test(WindowsNotifier|",
-		"GOARCH=amd64 go build",
-		"GOARCH=arm64 go build",
-		"./cmd/cravv-winprobe",
+		"run: CGO_ENABLED=0 go test ./... -count=1 -timeout 20m",
+		"GOARCH=arm64 CGO_ENABLED=0 go vet ./...",
+		"GOARCH=arm64 CGO_ENABLED=0 go build ./...",
 	} {
 		if !strings.Contains(job, want) {
-			t.Errorf("the windows job lacks %s", want)
+			t.Errorf("the go job lacks %s", want)
 		}
 	}
 }

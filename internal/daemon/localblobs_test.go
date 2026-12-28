@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile/privtest"
 )
 
 // The local blob store stands in for the relay's blobs on same-machine
@@ -26,9 +27,7 @@ func TestLocalBlobs(t *testing.T) {
 	if !core.ValidBlobID(id) {
 		t.Fatalf("blob id %q", id)
 	}
-	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
-		t.Fatalf("folder %v, %v", fi, err)
-	}
+	privtest.Private(t, dir)
 	for n, data := range [][]byte{[]byte("chunk zero"), []byte("one")} {
 		if err := b.PutChunk(ctx, id, uint32(n), data); err != nil {
 			t.Fatal(err)

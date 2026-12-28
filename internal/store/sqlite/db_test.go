@@ -3,13 +3,13 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile/privtest"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 )
 
@@ -26,20 +26,14 @@ func newTestDB(t *testing.T) *DB {
 	return db
 }
 
-func TestOpenCreatesFileWith0600AndWAL(t *testing.T) {
+func TestOpenCreatesPrivateFileAndWAL(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.db")
 	db, err := Open(path)
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	defer db.Close()
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := fi.Mode().Perm(); got != 0o600 {
-		t.Fatalf("mode = %o, want 600", got)
-	}
+	privtest.Private(t, path)
 	var mode string
 	if err := db.sql.QueryRow(`PRAGMA journal_mode`).Scan(&mode); err != nil {
 		t.Fatal(err)

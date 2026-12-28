@@ -15,6 +15,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile/privtest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -524,13 +525,8 @@ func TestShareWritesAPrivateWakeFile(t *testing.T) {
 	if !ok || filepath.Dir(path) != dir {
 		t.Fatalf("listener %q", out.Listener)
 	}
-	fi, err := os.Stat(path)
-	if err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("wake file %v %v", fi, err)
-	}
-	if di, err := os.Stat(dir); err != nil || di.Mode().Perm() != 0o700 {
-		t.Fatalf("wake dir %v %v", di, err)
-	}
+	privtest.Private(t, path)
+	privtest.Private(t, dir)
 	if b, _ := os.ReadFile(path); string(b) != "WAKE-SECRET\n" {
 		t.Fatalf("wake file holds %q", b)
 	}

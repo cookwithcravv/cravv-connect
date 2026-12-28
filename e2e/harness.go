@@ -1,6 +1,7 @@
 // Package e2e runs whole cravv-connect machines against an in-process relay:
 // a real relayserver over HTTP, real daemons with SQLite stores in temp
-// directories, the real relay client, and the real IPC API on unix sockets.
+// directories, the real relay client, and the real IPC API on unix sockets
+// (named pipes on Windows).
 // Only the password verifier (auth.Fake), the desktop notifier and the
 // identity store (kept in the settings table instead of the keychain) differ
 // from production.
@@ -256,7 +257,7 @@ func (d *Desktop) Code() string {
 
 // NewNode builds a daemon configured for relay r (nil: none), stores the admin token the
 // way `cravv-connect init --relay-token` does, and serves the real IPC API on
-// a unix socket. Everything stops when the test ends.
+// its local connection. Everything stops when the test ends.
 func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 	t.Helper()
 	// Unix socket paths are limited to about 104 bytes, and t.TempDir() paths

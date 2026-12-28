@@ -1,3 +1,5 @@
+//go:build unix
+
 // Package scripts holds the tests of scripts/install.sh: a fake release
 // server and the script run with sh (and dash when installed).
 package scripts

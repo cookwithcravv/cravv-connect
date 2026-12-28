@@ -12,6 +12,7 @@ import (
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile/privtest"
 	"github.com/cookwithcravv/cravv-connect/internal/relayserver"
 )
 
@@ -254,8 +255,9 @@ func TestAcceptance_8_SecurityHolds(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o600 || strings.Contains(listener, strings.TrimSpace(string(token))) {
-			t.Fatalf("wake file %s: %v %v", file, fi, err)
+		privtest.Private(t, file)
+		if strings.Contains(listener, strings.TrimSpace(string(token))) {
+			t.Fatalf("the listener command %q has the token", listener)
 		}
 
 		// Another local process of the same user, on its own connection:
