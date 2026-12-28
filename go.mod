@@ -2,7 +2,7 @@ module github.com/cookwithcravv/cravv-connect
 
 go 1.26.0
 
-toolchain go1.26.8
+toolchain go1.26.12
 
 require (
 	github.com/coder/websocket v1.8.15
