@@ -105,10 +105,10 @@ check, so the binary the daemon runs is the one that needs cgo.
 
 ## Windows
 
-For Windows 10 22H2 and Windows 11 (amd64 or arm64), from cravv-connect
-0.3.0. You need no admin rights, no Go and no Git. Windows support is new: if
-something does not work as described here, please
-[open an issue](https://github.com/cookwithcravv/cravv-connect/issues).
+For Windows 10 22H2 and Windows 11 (amd64 or arm64), from cravv-connect 0.3.0.
+You need no admin rights, no Go and no Git. Windows support is new: if
+something does not work as described here, please [open an
+issue](https://github.com/cookwithcravv/cravv-connect/issues).
 
 Do the steps below at the PC itself, not over SSH: Windows shows its approval
 prompts only on the PC's own desktop.
@@ -116,7 +116,8 @@ prompts only on the PC's own desktop.
 ### Install on Windows
 
 First install Claude Code (and Codex, if you use it), so setup can add
-cravv-connect to it. Then open PowerShell from the Start menu and paste:
+cravv-connect to it. Then open PowerShell from the Start menu, as a normal
+window and not with "Run as administrator", and paste:
 
 ```powershell
 irm https://raw.githubusercontent.com/cookwithcravv/cravv-connect/main/scripts/install.ps1 | iex
@@ -132,14 +133,14 @@ close them all and open them again. To pick a release, run
 **The programs are not code-signed.** Microsoft Defender or a company policy
 may warn about them or block them. On a company PC, ask your administrator
 rather than working around the policy. To check that a release was built by
-this repository's release workflow, see
-[Check a Windows release](#check-a-windows-release).
+this repository's release workflow, see [Check a Windows
+release](#check-a-windows-release).
 
 ### Join someone's setup
 
 Ask the other person for a join code: they run `cravv-connect pair` and send
-you the code. It works once and expires in 10 minutes. In PowerShell, with
-the code you got:
+you the code. It works once and expires in 10 minutes. In PowerShell, with the
+code you got:
 
 ```powershell
 cravv-connect setup --join cravv-join:nb2hi4dthixs64tfnrqxsltfpbqw24dmmuxgg33n:7K3F-9QXMTR2A
@@ -149,66 +150,71 @@ Setup asks a few questions:
 
 1. **Join the relay?** It names the relay in the code. Type `y` if that is the
    one you expect.
-2. **Approve the pairing.** Windows Hello asks for your face, fingerprint or
-   PIN, once to start and once to finish. Without Windows Hello, setup asks
-   for your Windows password (see
-   [Approving on Windows](#approving-on-windows)).
-3. **A name for the other machine**, for example `mac`. Only you see it.
-4. **Add cravv-connect to Claude Code?** Press Enter for yes. If you only have
+2. **Approve the start.** Windows Hello asks for your face, fingerprint or PIN.
+   Without Windows Hello, setup asks for your Windows password (see [Approving
+   on Windows](#approving-on-windows)).
+3. **Name the other machine**, for example `mac`. Only you see this name.
+4. **Approve the end.** Windows Hello asks a second time, and names the other
+   machine. If you gave the password in step 2, you are not asked again.
+5. **Add cravv-connect to Claude Code?** Press Enter for yes. If you only have
    the VS Code extension, there is no `claude` command to do this with; setup
    then prints what to add to `%USERPROFILE%\.claude.json` yourself.
 
-It also makes the daemon, the background program that talks to the relay,
-start when you sign in to Windows.
+It also makes the daemon, the background program that talks to the relay, start
+when you sign in to Windows.
 
 To be the first machine instead, deploy a relay from a Mac or Linux machine
-([step 0](#0-deploy-your-relay-once); its script does not run on Windows),
-then run `cravv-connect setup` on the PC and paste the relay URL and the admin
-token when it asks.
+([step 0](#0-deploy-your-relay-once); its script does not run on Windows), then
+run `cravv-connect setup` on the PC and paste the relay URL and the admin token
+when it asks.
 
 ### Share a chat
 
 1. Close Claude Code or VS Code completely and open it again.
 2. Type `/cravv` in a chat. It asks for a short name, a one-line purpose and
    who may see the chat. A `private` chat cannot be seen by the other machine.
-3. Ask in plain words: "connect to mac/training" (their name in your list,
-   then their session). The person there accepts or rejects.
+3. Ask in plain words: "connect to mac/training" (their name in your list, then
+   their session). The person there accepts or rejects.
 
 When someone asks to link with your chat, or sends a task that needs your
-approval, the chat asks you. In Claude Code in a terminal a form appears. In
-VS Code, which shows no forms, Windows Hello asks you.
-[Using it from a chat](#using-it-from-a-chat) explains links and what each
-level allows.
+approval, the chat asks you. In Claude Code in a terminal a form appears. In VS
+Code, which shows no forms, Windows Hello asks you. [Using it from a
+chat](#using-it-from-a-chat) explains links and what each level allows.
 
 ### Approving on Windows
 
 What needs your login password on a Mac is approved with **Windows Hello**
 here, with your Windows password as the backup.
 
-- **Compare the number.** When a command in the terminal or the web UI asks,
-  it shows a 4-digit number, and the Windows Hello prompt starts with the same
+- **Compare the number.** When a command in the terminal or the web UI asks, it
+  shows a 4-digit number, and the Windows Hello prompt starts with the same
   one. Cancel the prompt if the number is different, or if you did not start
-  anything: any program running as you can make a prompt appear.
+  anything: any program running as you can make a prompt appear. Face
+  recognition may approve before you have read the text; a PIN or fingerprint
+  gives you time.
 - **Prompts that come from a chat have no number.** Read what they say, and
   cancel what you did not expect. Cancelling a request leaves it waiting.
 - **The backup is your Windows password, not your PIN.** After 2 wrong
-  passwords cravv-connect takes none for 30 minutes. Each wrong one also
-  counts as a failed sign-in for Windows, so a strict company policy can still
-  lock your account.
+  passwords cravv-connect takes none for 30 minutes. Each wrong one also counts
+  as a failed sign-in for Windows, so a strict company policy can still lock
+  your account.
 - **Windows 10 may offer only the password.** Microsoft documents the Windows
   Hello call cravv-connect uses for Windows 11 only.
 - **If you have neither** (no Windows Hello and no password), or your password
   is not accepted, add a PIN in Windows under Settings, Accounts, Sign-in
-  options.
+  options. On a Windows 10 PC where Windows Hello does not work with
+  cravv-connect, a PIN does not help: only a password that Windows accepts
+  does.
 
-Type the password only in PowerShell, Windows Terminal or the VS Code
-terminal, or in the page `cravv-connect ui` opened. Git Bash's own window
-cannot ask for it.
+Type the password only in PowerShell, Windows Terminal or the VS Code terminal,
+or in the page `cravv-connect ui` opened. Git Bash's own window cannot ask for
+it.
 
 ### Update on Windows
 
-Run the install line again, at the PC. It replaces the programs; if the daemon
-is running, it is stopped first and started again afterwards. Then:
+Run the install line again, at the PC, in a normal PowerShell window (not "Run
+as administrator"). It replaces the programs; if the daemon is running, it is
+stopped first and started again afterwards. Then:
 
 1. Run `cravv-connect setup`, which updates the Claude Code part if needed.
 2. Restart Claude Code. Chats that are open keep running the old version.
@@ -220,8 +226,8 @@ nothing.
 
 1. To tell the machines you paired with, run `cravv-connect unpair <name>` for
    each one (`cravv-connect peers` lists them).
-2. Remove cravv-connect from Claude Code and stop the daemon. If you use
-   Codex, also run `cravv-connect uninstall codex`.
+2. Remove cravv-connect from Claude Code and stop the daemon. If you use Codex,
+   also run `cravv-connect uninstall codex`.
 
    ```powershell
    cravv-connect uninstall claude
@@ -229,15 +235,15 @@ nothing.
    ```
 
    If you added the entry in `.claude.json` yourself, delete it there.
-3. Close Claude Code, Codex and VS Code. Windows does not delete a program
-   that is still running. Then delete the programs:
+3. Close Claude Code, Codex and VS Code. Windows does not delete a program that
+   is still running. Then delete the programs:
 
    ```powershell
    Remove-Item -Recurse "$env:LOCALAPPDATA\Programs\cravv-connect"
    ```
 
-4. In the Start menu, search for "Edit environment variables for your
-   account", open `Path` and remove the `cravv-connect` folder.
+4. In the Start menu, search for "Edit environment variables for your account",
+   open `Path` and remove the `cravv-connect` folder.
 5. To delete your data too (this PC's identity, messages and received files):
 
    ```powershell
@@ -245,39 +251,44 @@ nothing.
    ```
 
 If a notification was ever shown, one small registry key with the name of the
-sender stays: `HKEY_CURRENT_USER\Software\Classes\AppUserModelId\Cravv.Connect`.
+sender stays:
+`HKEY_CURRENT_USER\Software\Classes\AppUserModelId\Cravv.Connect`.
 
 ### Check a Windows release
 
 The installer does not keep the archive it downloaded, so download it again.
 With the [GitHub CLI](https://cli.github.com/), signed in (`gh auth login`),
-for the version that `cravv-connect version` prints:
+for the version that `cravv-connect version` prints, in an empty folder on a
+local disk:
 
 ```powershell
 gh release download v0.3.0 --repo cookwithcravv/cravv-connect --pattern "*windows_amd64.zip"
 gh attestation verify cravv-connect_0.3.0_windows_amd64.zip --repo cookwithcravv/cravv-connect
-Expand-Archive cravv-connect_0.3.0_windows_amd64.zip
-Get-FileHash cravv-connect_0.3.0_windows_amd64\*\*.exe, "$env:LOCALAPPDATA\Programs\cravv-connect\*.exe" | Format-List Path, Hash
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::ExtractToDirectory("$PWD\cravv-connect_0.3.0_windows_amd64.zip", "$PWD\check")
+foreach ($p in 'cravv-connect.exe', 'cravv-connect-background.exe', 'cravv-relay.exe') {
+    fc.exe /b "$PWD\check\cravv-connect_0.3.0_windows_amd64\$p" "$env:LOCALAPPDATA\Programs\cravv-connect\$p" > $null
+    if ($LASTEXITCODE -eq 0) { "same: $p" } else { "DIFFERENT: $p" }
+}
 ```
 
-The second command must report success. Each installed program must then have
-the same hash as the program of that name from the archive. On an ARM PC,
-write `arm64` instead of `amd64`.
+The second command must report success. The rest compares the installed
+programs with the ones in the archive, and must print `same` three times. On an
+ARM PC, write `arm64` instead of `amd64`.
 
 ### What is different on Windows
 
-- **The daemon** starts some time after you sign in, and Windows does not
-  start it again after a crash: run `cravv-connect daemon start`. If you turn
+- **The daemon** starts some time after you sign in, and Windows does not start
+  it again after a crash: run `cravv-connect daemon start`. If you turn
   cravv-connect off in Task Manager under Startup apps, it does not start.
-- **Over SSH**, `setup` refuses, and `daemon start` and `daemon install` do
-  not start the daemon: it could not show you a prompt from there. (A test
-  daemon with its own `CRAVV_HOME` can run there: use `init`, then
-  `daemon start`.)
-- **Environment variables for the daemon**, such as `HTTPS_PROXY`
-  (and `CRAVV_CLAUDE`, once managed sessions can run here), must be saved for
-  your user. One set only in a terminal is
-  gone at the next sign-in. Save it, open a new terminal and restart the
-  daemon:
+- **Over SSH**, a first setup and `setup --reset` refuse, and `daemon start`
+  and `daemon install` do not start the daemon: it could not show you a prompt
+  from there. (A test daemon with its own `CRAVV_HOME` can run there: use
+  `init`, then `daemon start`.)
+- **Environment variables for the daemon**, such as `HTTPS_PROXY` (and
+  `CRAVV_CLAUDE`, once managed sessions can run here), must be saved for your
+  user. One set only in a terminal is gone at the next sign-in. Save it, open a
+  new terminal and restart the daemon:
 
   ```powershell
   [Environment]::SetEnvironmentVariable('HTTPS_PROXY', 'http://proxy.example.com:8080', 'User')
@@ -291,8 +302,8 @@ write `arm64` instead of `amd64`.
 - **Managed sessions** cannot be hosted on Windows yet: `offers set` is
   refused. A chat on Windows can use a session that a Mac or Linux machine
   offers.
-- **Files** can only be sent from a local disk. A project on a network share
-  or a mapped network drive cannot send files.
+- **Files** can only be sent from a local disk. A project on a network share or
+  a mapped network drive cannot send files.
 - **Paths:** where these docs say `~/.cravv-connect`, it is
   `%USERPROFILE%\.cravv-connect` on Windows. That folder must be on an NTFS
   disk.
@@ -772,6 +783,8 @@ daemon runs as.
 | Windows: no approval prompt appears | Look for a cravv-connect window in the taskbar. If Windows Hello is not set up, was cancelled 3 times in a row (it then pauses for 15 minutes) or is not available (some remote desktop sessions), use your Windows password. |
 | Windows: the password is refused | Use the password of your Windows account, not the PIN. After 2 wrong ones, wait 30 minutes or use Windows Hello. |
 | Windows: "this terminal is not in a Windows desktop session" | You are connected over SSH. Run the command at the PC. |
+| Windows: commands fail in a "Run as administrator" window, or an update there leaves the old daemon running | Use a normal PowerShell window: the daemon runs without administrator rights and may refuse a program that has them. Run the update again there, or `cravv-connect daemon stop` and then `cravv-connect daemon start`. |
+| Windows: "the stored identity cannot be read" | Windows can no longer decrypt this PC's identity key, for example after an administrator reset your password. See [docs/security.md](docs/security.md#the-local-connection-files-and-keys) for the way out. |
 | Windows: the daemon is not running after sign-in | Wait a moment, then run `cravv-connect daemon status`. Run `cravv-connect daemon start`, and check that cravv-connect is on in Task Manager under Startup apps. |
 | Unix socket path too long (bind fails) | Keep `CRAVV_HOME` short; the OS limits socket paths to about 100 bytes. |
 
