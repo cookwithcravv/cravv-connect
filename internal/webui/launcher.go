@@ -74,6 +74,8 @@ type Options struct {
 	// NoOffers says why this machine cannot offer managed sessions ("" when
 	// it can); the Managed page shows it instead of the form.
 	NoOffers string
+	// GOOS is the system the pages are for; empty means this one.
+	GOOS string
 	// Pages are the pages and actions to serve; nil serves DefaultRegistry().
 	Pages  *Registry
 	Logger *slog.Logger

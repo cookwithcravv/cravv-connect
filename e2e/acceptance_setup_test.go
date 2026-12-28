@@ -71,6 +71,10 @@ type promptStep struct {
 }
 
 func askLine(ask, answer string) promptStep { return promptStep{ask: ask, answer: answer} }
+
+// passwordQuestion is how the CLI starts to ask for the password here.
+var passwordQuestion = map[bool]string{true: "Windows password", false: "Login password"}[runtime.GOOS == "windows"]
+
 func askPassword(ask, answer string) promptStep {
 	return promptStep{password: true, ask: ask, answer: answer}
 }
@@ -341,12 +345,12 @@ func TestAcceptance_6_Setup(t *testing.T) {
 		askPassword("Relay admin token", AdminToken),
 		askLine("Add cravv-connect to claude?", ""),
 		askLine("Pair a device now?", ""),
-		askPassword("Login password", Password),
+		askPassword(passwordQuestion, Password),
 		askLine("Local name for this peer", ""),
 	}
 	gpu.prompt.steps = []promptStep{
 		askLine("Join relay "+r.URL()+"?", "y"),
-		askPassword("Login password", Password),
+		askPassword(passwordQuestion, Password),
 		askLine("Local name for this peer", ""),
 		askLine("Add cravv-connect to claude?", "y"),
 	}

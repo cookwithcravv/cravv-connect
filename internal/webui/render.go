@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"path"
+	"runtime"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
@@ -37,8 +38,21 @@ var funcs = template.FuncMap{
 	"dash":  dash,
 }
 
-func loadViews() (*views, error) {
-	base, err := template.New("layout.html").Funcs(funcs).ParseFS(assets, "assets/templates/layout.html")
+// passwordLabel names the password a field takes. Many people sign in to
+// Windows with a PIN and take it for the password.
+func passwordLabel(goos string) string {
+	if goos == "windows" {
+		return "Windows password (not your PIN)"
+	}
+	return "Login password"
+}
+
+func loadViews(goos string) (*views, error) {
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	label := template.FuncMap{"passwordLabel": func() string { return passwordLabel(goos) }}
+	base, err := template.New("layout.html").Funcs(funcs).Funcs(label).ParseFS(assets, "assets/templates/layout.html")
 	if err != nil {
 		return nil, err
 	}

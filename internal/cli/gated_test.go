@@ -135,7 +135,7 @@ func TestPasswordWhenHelloDoesNotWork(t *testing.T) {
 		start, wait error
 		console     string
 	}{
-		{"unavailable", hello.ErrUnavailable, nil, ""},
+		{"unavailable", hello.ErrUnavailable, nil, noHelloText},
 		{"blocked", approve.ErrBlocked, nil, "Too many Windows Hello prompts were not approved, so there are none for up to 15 minutes. Use your password instead.\n"},
 		{"busy", hello.ErrBusy, nil, "Another Windows Hello prompt is open or was just closed. If a Windows Hello prompt is open now, cancel it. It is not yours. Use your password instead.\n"},
 		{"too long", approve.ErrTooLong, nil, "Windows Hello cannot show all of this exactly as it is, so approving it needs your Windows password. " +

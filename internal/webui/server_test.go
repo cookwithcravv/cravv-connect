@@ -386,3 +386,25 @@ func TestOldestSessionEndsPastTheCap(t *testing.T) {
 		t.Fatalf("oldest session: %d", r.code)
 	}
 }
+
+// People who sign in to Windows with a PIN take it for the password.
+func TestPasswordLabelPerSystem(t *testing.T) {
+	const field = ` <input type="password" name="password"`
+	for goos, want := range map[string]string{
+		"windows": "Windows password (not your PIN)", "darwin": "Login password", "linux": "Login password",
+	} {
+		v, err := loadViews(goos)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, tmpl := range v.byName {
+			var b strings.Builder
+			if err := tmpl.ExecuteTemplate(&b, "password", false); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(b.String(), `<label class="password">`+want+field) {
+				t.Errorf("%s, %s: %s", goos, name, b.String())
+			}
+		}
+	}
+}

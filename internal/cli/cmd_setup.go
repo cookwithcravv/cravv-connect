@@ -481,7 +481,20 @@ func (s *setup) offerPairing(st ipc.StatusResult) error {
 		fmt.Fprintln(s.w, "Later: `cravv-connect pair` shows a join code for the other machine.")
 		return nil
 	}
-	return withConn(s.ctx, s.env, func(c Caller) error { return pairNow(s.ctx, s.env, c, true) })
+	return s.pairing(func(c Caller) error { return pairNow(s.ctx, s.env, c, true) })
+}
+
+// pairing runs the step that a person approves. When neither Windows Hello nor
+// a password worked for them, it says how to get one that does: there is no
+// third way.
+func (s *setup) pairing(step func(Caller) error) error {
+	err := withConn(s.ctx, s.env, step)
+	var refused *passwordError
+	if errors.As(err, &refused) {
+		fmt.Fprintln(s.env.Stderr, "Neither Windows Hello nor a password worked, so this PC is not paired. If Windows Hello is not set up, "+
+			addPIN+" Then run setup again.")
+	}
+	return err
 }
 
 func (s *setup) done() {

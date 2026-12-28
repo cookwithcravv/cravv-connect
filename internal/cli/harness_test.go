@@ -66,6 +66,7 @@ type fakeDaemon struct {
 
 	goos    string // Env.GOOS
 	console *fakeConsole
+	locked  bool // auth.unlock takes no password
 }
 
 // fakeConsole is the person's console: what was written to it stays.
@@ -95,6 +96,9 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 	fd.handle(ipc.MethodAuthUnlock, ipc.GateAllowWhenKilled, func(cs *ipc.ConnState, p json.RawMessage) (any, error) {
 		var up ipc.UnlockParams
 		json.Unmarshal(p, &up)
+		if fd.locked {
+			return nil, core.ErrLocked
+		}
 		if up.Password != "pw" {
 			return nil, core.ErrBadPassword
 		}

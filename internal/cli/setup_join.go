@@ -65,7 +65,7 @@ func (s *setup) joinFlow(c joincode.Code, cfg config.Config, configured bool) er
 		return err
 	}
 	s.section("Join")
-	if err := withConn(s.ctx, s.env, func(cl Caller) error { return joinNow(s.ctx, s.env, cl, c.Bind.String()) }); err != nil {
+	if err := s.pairing(func(cl Caller) error { return joinNow(s.ctx, s.env, cl, c.Bind.String()) }); err != nil {
 		return err
 	}
 	st, err := s.status()

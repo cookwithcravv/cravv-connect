@@ -48,7 +48,7 @@ type server struct {
 }
 
 func newServer(o Options, port int) (*server, error) {
-	v, err := loadViews()
+	v, err := loadViews(o.GOOS)
 	if err != nil {
 		return nil, err
 	}

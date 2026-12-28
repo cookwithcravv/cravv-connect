@@ -22,12 +22,12 @@ func TestLimits(t *testing.T) {
 		"darwin":  {5, 15 * time.Minute},
 		"linux":   {5, 15 * time.Minute},
 	} {
-		if n, d := limitsOn(goos); n != want.failures || d != want.lock {
+		if n, d := LimitsOn(goos); n != want.failures || d != want.lock {
 			t.Errorf("%s: %d, %v, want %d, %v", goos, n, d, want.failures, want.lock)
 		}
 	}
 	n, d := Limits()
-	if wn, wd := limitsOn(runtime.GOOS); n != wn || d != wd {
+	if wn, wd := LimitsOn(runtime.GOOS); n != wn || d != wd {
 		t.Errorf("Limits() = %d, %v", n, d)
 	}
 }
@@ -35,7 +35,7 @@ func TestLimits(t *testing.T) {
 func TestGuardWithWindowsLimits(t *testing.T) {
 	clk := core.NewFakeClock(time.Unix(1_700_000_000, 0))
 	g := NewGuard(Fake{Password: "pw"}, clk, audit.Nop{}, "u")
-	g.maxFails, g.lock = limitsOn("windows")
+	g.maxFails, g.lock = LimitsOn("windows")
 	for i := range 2 {
 		if err := g.Check("no"); !errors.Is(err, core.ErrBadPassword) {
 			t.Fatalf("try %d: %v", i+1, err)

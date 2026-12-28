@@ -170,6 +170,9 @@ able to approve something you cannot read.
 
 Cancel the Windows Hello prompt to get here, or use a PC without it.
 
+- [ ] The question is "Windows password (not your PIN)", in the terminal and in
+      the web UI. On a PC without Windows Hello, a line before it says where to
+      add a PIN.
 - [ ] The Windows password (not the PIN) is accepted. Note the account type.
 - [ ] What you type is not shown.
 - [ ] Press Ctrl+C at the password question, then type something: you can see
@@ -178,8 +181,9 @@ Cancel the Windows Hello prompt to get here, or use a PC without it.
 - [ ] The same at a question that is not a password, in `cravv-connect setup`.
 - [ ] In Git Bash's own window, a command that needs the password stops at once
       and names PowerShell or Windows Terminal.
-- [ ] **(wrong password)** After 2 wrong passwords, the right one is refused
-      too. It works again after 30 minutes, and not earlier after
+- [ ] **(wrong password)** After 1 wrong password the command warns before the
+      last try. After 2, it ends and names the 30 minutes, and the right one is
+      refused too. It works again after 30 minutes, and not earlier after
       `cravv-connect daemon stop` and `daemon start`.
 
 ### 1.8 Web UI, notifications and files

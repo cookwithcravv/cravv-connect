@@ -6,19 +6,45 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/present"
 )
 
-const passwordPrompt = "Login password for this machine: "
+const (
+	passwordPrompt = "Login password for this machine: "
+	// Many people sign in to Windows with a PIN and take it for the password.
+	windowsPasswordPrompt = "Windows password (not your PIN): "
+)
 
 // maxPasswordTries bounds retries in one command; the daemon's lockout still
-// applies across commands.
+// applies across commands. Windows has its own (unlockOnWindows).
 const maxPasswordTries = 3
+
+// addPIN says where Windows Hello is set up, as the end of a sentence.
+const addPIN = "add a PIN in Windows under Settings, Accounts, Sign-in options."
+
+// passwordError is why the daemon did not accept a password on Windows.
+type passwordError struct {
+	err error
+	msg string // what to say instead of err; empty for err itself
+}
+
+func (e *passwordError) Error() string {
+	if e.msg != "" {
+		return e.msg
+	}
+	return e.err.Error()
+}
+
+func (e *passwordError) Unwrap() error { return e.err }
 
 // unlock asks for the login password and unlocks this connection.
 func unlock(ctx context.Context, env *Env, c Caller) error {
+	if env.goos() == "windows" {
+		return unlockOnWindows(ctx, env, c)
+	}
 	for try := 1; ; try++ {
 		pw, err := env.Prompt.Password(passwordPrompt)
 		if err != nil {
@@ -32,6 +58,37 @@ func unlock(ctx context.Context, env *Env, c Caller) error {
 			return err
 		}
 		fmt.Fprintln(env.Stderr, "Incorrect password, try again.")
+	}
+}
+
+// unlockOnWindows is unlock with the daemon's limit on Windows: it stops when
+// the daemon does, and says so before the last try. Wrong passwords of earlier
+// commands count for the daemon as well, so the lock can come sooner.
+func unlockOnWindows(ctx context.Context, env *Env, c Caller) error {
+	tries, lock := auth.LimitsOn("windows")
+	minutes := int(lock.Minutes())
+	for left := tries - 1; ; left-- {
+		pw, err := env.Prompt.Password(windowsPasswordPrompt)
+		if err != nil {
+			return err
+		}
+		err = c.Call(ctx, ipc.MethodAuthUnlock, ipc.UnlockParams{Password: pw}, nil)
+		var refused *ipc.RemoteError
+		switch wrong := errors.Is(err, core.ErrBadPassword); {
+		case err == nil:
+			return nil
+		case errors.Is(err, core.ErrLocked), wrong && left == 0:
+			return &passwordError{err, fmt.Sprintf("too many wrong passwords: no password is accepted until %d minutes after the last wrong one. "+
+				"Windows Hello still works if it is set up", minutes)}
+		case wrong && left == 1:
+			fmt.Fprintf(env.Stderr, "Incorrect password. After one more wrong password, no password is accepted for %d minutes.\n", minutes)
+		case wrong:
+			fmt.Fprintln(env.Stderr, "Incorrect password, try again.")
+		case errors.As(err, &refused):
+			return &passwordError{err: err}
+		default:
+			return err
+		}
 	}
 }
 
@@ -60,7 +117,7 @@ func gated(ctx context.Context, env *Env, c Caller, method string, params, resul
 // on, with what the person is told. What to say about hello_too_long depends
 // on the call (present.HelloTooLong). Any other error is about the call itself.
 var passwordInstead = map[string]string{
-	ipc.KindHelloUnavailable: "", // usual on a PC without a PIN
+	ipc.KindHelloUnavailable: "Windows Hello is not set up or not available here. To set it up, " + addPIN + " On some PCs only the password works.",
 	ipc.KindHelloCancelled:   "The Windows Hello prompt was not approved. Use your password instead.",
 	ipc.KindHelloBlocked:     "Too many Windows Hello prompts were not approved, so there are none for up to 15 minutes. Use your password instead.",
 	ipc.KindHelloBusy:        "Another Windows Hello prompt is open or was just closed. If a Windows Hello prompt is open now, cancel it. It is not yours. Use your password instead.",
@@ -107,9 +164,7 @@ func askHello(ctx context.Context, env *Env, c Caller, method string, params any
 	}
 	for kind, why := range passwordInstead {
 		if ipc.IsKind(err, kind) {
-			if why != "" {
-				fmt.Fprintln(con, why)
-			}
+			fmt.Fprintln(con, why)
 			return false, nil
 		}
 	}
