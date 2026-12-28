@@ -514,7 +514,10 @@ func (r *reviewer) hello(ctx context.Context, it ipc.ReviewItemView) (line strin
 		stop = true
 		why = "another Windows Hello prompt is open, or one was just closed without an approval. Ask the human first, and wait a minute before you call review_pending again."
 	case ipc.IsKind(err, ipc.KindHelloTooLong):
-		why = "a Windows Hello prompt cannot show all of it, so the human reads it and decides elsewhere: " + passwordPath(it) + "."
+		why = "a Windows Hello prompt cannot show all of it exactly as it is. The human reads it in full and decides elsewhere: " + passwordPath(it) + "."
+		if it.Kind == "task" { // a link can still be accepted with Windows Hello there
+			why += " Approving this task needs their Windows password. With only a PIN they cannot approve it on this PC yet."
+		}
 	case ipc.IsKind(err, ipc.KindHelloBlocked):
 		stop = true
 		why = "too many Windows Hello prompts were not approved, so there are none for up to 15 minutes. Until then the human decides with their password: " + passwordPath(it) + "."

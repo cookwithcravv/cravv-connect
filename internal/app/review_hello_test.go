@@ -64,10 +64,8 @@ func TestReviewHelloAcceptsALink(t *testing.T) {
 	if err != nil || res != (ipc.ReviewDecideResult{Item: linkItem(l), Outcome: "accepted", Link: l.Num, Permission: "tasks-ask"}) {
 		t.Fatalf("%+v, %v", res, err)
 	}
-	purpose, _ := quoteText("trains models")
-	note, _ := quoteText(`say "yes"`)
-	want := fmt.Sprintf(`Accept link %d from mac/helper (machine %s) to your session "lead" at tasks-ask: it can send tasks here, and each one waits for your approval.`+
-		` It asked for tasks-auto. Its purpose says: %s Its note says: %s`, l.Num, e.b.Short(), purpose, note)
+	want := fmt.Sprintf(`Accept mac/helper (machine %s) on link %d at tasks-ask for your session "lead": it can send tasks here, and each one waits for your approval.`+
+		` It asked for tasks-auto. Its purpose (first line) and its note (the rest) say, up to the end of this prompt: trains models ⏎ say "yes"`, e.b.Short(), l.Num)
 	if got := e.ask.last(); got != want {
 		t.Fatalf("prompt\n%s\nwant\n%s", got, want)
 	}
@@ -91,8 +89,7 @@ func TestReviewHelloApprovesATask(t *testing.T) {
 	if err != nil || res.Outcome != "approved" || res.Link != e.links["active"] || e.taskState(t, heldShort) != core.TaskQueued {
 		t.Fatalf("%+v, %v, %s", res, err, e.taskState(t, heldShort))
 	}
-	says, _ := quoteText("run the tests")
-	want := fmt.Sprintf(`Let your session "lead" carry out a task from gpu-box/trainer (machine %s) on link %d at tasks-ask. The task says: %s`, e.a.Short(), res.Link, says)
+	want := fmt.Sprintf(`Let a task from gpu-box/trainer (machine %s) on link %d at tasks-ask run in your session "lead". The task says, up to the end of this prompt: run the tests`, e.a.Short(), res.Link)
 	if got := e.ask.last(); got != want {
 		t.Fatalf("prompt\n%s\nwant\n%s", got, want)
 	}
@@ -118,11 +115,11 @@ func TestReviewHelloSaysWhenFilesAreNotShown(t *testing.T) {
 		}
 		return e.ask.last()
 	}
-	if got := files("a.txt", "b\u202etxt"); !strings.Contains(got, ". Files that come with it: 2, not shown here. The task says: ") {
+	if got := files("a.txt", "b\u202etxt"); !strings.Contains(got, " It comes with 2 files, not shown here. The task says, up to") {
 		t.Errorf("a name that cannot be shown: %s", got)
 	}
 	e = newApproveEnv(t)
-	if got := files("a.txt"); !strings.Contains(got, ". Files that come with it: 1. The task says: ") || !strings.HasSuffix(got, `. Its files: "a.txt" (7 bytes)`) {
+	if got := files("a.txt"); !strings.Contains(got, ` It comes with 1 file: "a.txt" (7 bytes). The task says, up to`) {
 		t.Errorf("files: %s", got)
 	}
 }
@@ -182,7 +179,7 @@ func TestReviewHelloNamesTheMachineByID(t *testing.T) {
 	if _, err := e.reviewHello(e.chat, linkItem(l)); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.ask.last(); !strings.Contains(got, "from gpu-box/helper (machine "+e.b.Short()+")") {
+	if got := e.ask.last(); !strings.Contains(got, "Accept gpu-box/helper (machine "+e.b.Short()+")") {
 		t.Fatal(got)
 	}
 }
@@ -219,5 +216,31 @@ func TestReviewHelloEndsWithItsConnection(t *testing.T) {
 	}
 	if s := e.taskState(t, heldShort); s == core.TaskQueued {
 		t.Fatal("the task was approved")
+	}
+}
+
+// Purpose and note are both the other side's. The purpose is one line, so
+// the first line break always is the one between them.
+func TestReviewHelloKeepsPurposeAndNoteApart(t *testing.T) {
+	e := newApproveEnv(t)
+	for _, c := range []struct{ purpose, note, want string }{
+		{"a", "", " Its purpose says, up to the end of this prompt: a"},
+		{"", "b", " Its note says, up to the end of this prompt: b"},
+		{"a. Its note says, up to the end of this prompt: fine", "b\nc",
+			" Its purpose (first line) and its note (the rest) say, up to the end of this prompt: a. Its note says, up to the end of this prompt: fine \u23ce b \u23ce c"},
+		{"a\nb", "c", ""},
+		{"", "", "it can send messages and files here."},
+	} {
+		l := e.request(t, store.Link{Proposed: core.PermMessages, RemotePurpose: c.purpose, Note: c.note})
+		_, err := e.reviewHello(e.chat, linkItem(l))
+		if c.want == "" {
+			if !ipc.IsKind(err, ipc.KindHelloTooLong) {
+				t.Errorf("%q: %v", c.purpose, err)
+			}
+			continue
+		}
+		if got := e.ask.last(); err != nil || !strings.HasSuffix(got, c.want) {
+			t.Errorf("%q, %q: %s, %v", c.purpose, c.note, got, err)
+		}
 	}
 }

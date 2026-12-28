@@ -151,8 +151,8 @@ func TestReviewWithWindowsHello(t *testing.T) {
 	})
 	person.mu.Lock()
 	defer person.mu.Unlock()
-	if len(person.texts) != 2 || !strings.Contains(person.texts[1], "from alice/lead (machine ") || !strings.Contains(person.texts[1], " at tasks-ask: ") ||
-		!strings.HasSuffix(person.texts[1], `"REVIEW-NOTE train it"`) {
+	if len(person.texts) != 2 || !strings.Contains(person.texts[1], "Accept alice/lead (machine ") || !strings.Contains(person.texts[1], " at tasks-ask for your session ") ||
+		!strings.HasSuffix(person.texts[1], ": lead work \u23ce REVIEW-NOTE train it") {
 		t.Fatalf("prompts %q", person.texts)
 	}
 	// Alice's machine has no Windows Hello.

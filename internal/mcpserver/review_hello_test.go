@@ -78,7 +78,8 @@ func TestReviewOnWindowsUsesHello(t *testing.T) {
 		{"", taskItem, []string{"task-T1: approved by the human; the task is in check_inbox now."}},
 		{ipc.KindHelloCancelled, askItem, []string{"did not approve", "still waits", `item "link-3" and decision reject`}},
 		{ipc.KindHelloBusy, askItem, []string{"another Windows Hello prompt", "wait a minute before you call review_pending again"}},
-		{ipc.KindHelloTooLong, taskItem, []string{"cannot show all of it", "cravv-connect approvals", webApprovals}},
+		{ipc.KindHelloTooLong, taskItem, []string{"cannot show all of it exactly", "reads it in full", "cravv-connect approvals", webApprovals, "needs their Windows password", "With only a PIN they cannot approve it on this PC yet."}},
+		{ipc.KindHelloTooLong, askItem, []string{"cannot show all of it exactly", "cravv-connect link accept 3", webApprovals}},
 		{ipc.KindHelloBlocked, askItem, []string{"15 minutes", "cravv-connect link accept 3", webApprovals}},
 		{ipc.KindHelloUnavailable, askItem, []string{"not available", "cravv-connect link accept 3", webApprovals}},
 	} {

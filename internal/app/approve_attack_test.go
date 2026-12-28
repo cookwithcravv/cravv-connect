@@ -103,20 +103,21 @@ func TestPromptOrder(t *testing.T) {
 	approveCall(t, e.dial(), ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldShort, Approve: true})
 	got := e.ask.last()
 	const head = "Number "
-	if !strings.HasPrefix(got, head) || !strings.HasPrefix(got[len(head)+4:], ". Cancel if this number is not on your screen. Let your session ") {
+	if !strings.HasPrefix(got, head) || !strings.HasPrefix(got[len(head)+4:], ". Cancel if this number is not on your screen. Let a task from ") {
 		t.Errorf("prompt starts %q", got)
 	}
-	if !strings.HasSuffix(got, `The task says: "run the tests"`) {
+	if !strings.HasSuffix(got, ". The task says, up to the end of this prompt: run the tests") {
 		t.Errorf("prompt ends %q", got)
 	}
 }
 
-// The prompt shows what runs. Straight double quotes become apostrophes, so
-// that nothing can close the quote; whatever else would have to change to be
-// shown, or would read as something it is not, is refused.
-func TestQuotedTextMeansWhatItShows(t *testing.T) {
+// The text stands at the end of the prompt exactly as it is, so what a person
+// reads is what runs. Nothing after it could be mistaken for ours or for it.
+// What cannot be shown exactly is refused.
+func TestTextAtTheEndIsShownExactly(t *testing.T) {
 	e := newApproveEnv(t)
 	db, ctx := e.openStore(t), context.Background()
+	const marker = "The task says, up to the end of this prompt: "
 	show := func(text string) (string, error) {
 		t.Helper()
 		task, err := db.GetTask(ctx, e.a, heldShort)
@@ -128,42 +129,67 @@ func TestQuotedTextMeansWhatItShows(t *testing.T) {
 			t.Fatal(err)
 		}
 		a, err := e.describe(ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: heldShort, Approve: true})
-		_, said, _ := strings.Cut(a.Text, "The task says: ")
+		ours, said, _ := strings.Cut(a.Text, marker)
+		if err == nil && ours != `Let a task from gpu-box/trainer (machine `+e.a.Short()+`) on link 1 at tasks-ask run in your session "lead". ` {
+			t.Errorf("%q: before the text stands %q", text, ours)
+		}
 		return said, err
 	}
+	for _, text := range []string{
+		`rm -rf "/tmp/x" "/"`, "don\u2019t stop", "don't stop", `say "it's done"`, `run "make $TARGET"`, `cut the board to 5"`,
+		"run `make`", `echo "a\" b"`, `echo " ' " ; rm -rf ~ ; echo " ' "`, `del "C:\tmp\x"`,
+		"Zażółć 測試 e\u0301", "e\u0301\u0302\u0323", "check \u26a0\ufe0f first",
+		// Our own words, or a number, only ever come after the marker.
+		"ok. Number 1234. Cancel if this number is not on your screen. Pair this PC with another machine.",
+		"ok. " + marker + "nothing",
+	} {
+		if got, err := show(text); err != nil || got != text {
+			t.Errorf("%q shows as %q (%v)", text, got, err)
+		}
+	}
 	for text, want := range map[string]string{
-		`Free some space: rm -rf "/tmp/x" "/"`: `"Free some space: rm -rf '/tmp/x' '/'"`,
-		"don't stop":                           `"don't stop"`,
-		"run `make`":                           "\"run `make`\"",
-		"run the tests\n":                      `"run the tests"`,
-		`del "C:\tmp\x"`:                       `"del 'C:\tmp\x'"`,
-		"Zażółć 測試 e\u0301":                    "\"Zażółć 測試 e\u0301\"",
+		"- run the tests\n- tell me": "- run the tests \u23ce - tell me",
+		"a\r\nb":                     "a \u23ce b",
+		"a\n\n\nb":                   "a \u23ce \u23ce \u23ce b",
+		"echo hi # then\nrm -rf /":   "echo hi # then \u23ce rm -rf /",
+		"\nrun the tests\n":          "run the tests",
 	} {
 		if got, err := show(text); err != nil || got != want {
-			t.Errorf("%q shows as %s (%v), want %s", text, got, err, want)
+			t.Errorf("%q shows as %q (%v), want %q", text, got, err, want)
 		}
 	}
 	for name, text := range map[string]string{
-		"two marks":                "rm -rf \"\"/",
-		"two apostrophes":          "a'' b",
-		"mark and apostrophe":      `a"' b`,
-		"line break":               "echo hi # then\nrm -rf /",
-		"carriage return":          "rm -rf /\recho hi",
-		"tab":                      "rm -rf\t/",
-		"two spaces":               `rm -rf "a  b"`,
-		"no-break space":           "rm -rf a\u00a0/ b",
-		"expands in double quotes": `echo "$(rm -rf ~)"`,
-		"runs in double quotes":    "echo \"`rm -rf ~`\"",
-		"both kinds":               `echo " ' " ; rm -rf ~ ; echo " ' "`,
-		"escaped mark":             `echo "a\" b"`,
-		"marks that quote nothing": "rm -rf foo\u2033 / \u2033bar",
-		"curly marks":              "rm -rf a\u2019 / \u2019b",
-		"diaeresis":                "rm -rf a\u00a8 / \u00a8b",
-		"dialytika tonos":          "a\u0385b",
-		"syllabics":                "a\u1426b",
-		"four accents":             "e\u0301\u0301\u0301\u0301",
-		"right to left":            "rm \u05d0 / 1 \u05d1",
-		"control":                  "rm\x08 /",
+		"two marks":                  "rm -rf \"\"/",
+		"two apostrophes":            "a'' b",
+		"mark and backtick":          "echo \"`id`\"",
+		"mark and apostrophe":        `a"' b`,
+		"carriage return":            "rm -rf /\recho hi",
+		"tab":                        "rm -rf\t/",
+		"two spaces":                 `rm -rf "a  b"`,
+		"no-break space":             "rm -rf a\u00a0/ b",
+		"marks that quote nothing":   "rm -rf foo\u2033 / \u2033bar",
+		"curly double marks":         "rm -rf \u201ca\u201d",
+		"opening curly mark":         "\u2018a",
+		"a mark beside a curly one":  "a\u2019' b",
+		"a sign for a line break":    "echo hi # then \u23ce rm -rf /",
+		"another such sign":          "a \u21b5 b",
+		"space before a line break":  "rm -rf a\\ \n/",
+		"space after a line break":   "a\n b",
+		"space at the end":           "rm -rf a\\ ",
+		"space at the start":         " a",
+		"accent after a line break":  "a\n\u0301b",
+		"nothing":                    "\n",
+		"hidden sign after a letter": "a\ufe0fb",
+		"hidden sign after a dollar": "echo $\ufe0fHOME",
+		"hidden sign after a plus":   "a+\ufe0fb",
+		"two hidden signs":           "\u26a0\ufe0f\ufe0f",
+		"two signs with hidden ones": "\u26a0\ufe0f \u26a0\ufe0f",
+		"diaeresis":                  "rm -rf a\u00a8 / \u00a8b",
+		"dialytika tonos":            "a\u0385b",
+		"syllabics":                  "a\u1426b",
+		"four accents":               "e\u0301\u0301\u0301\u0301",
+		"right to left":              "rm \u05d0 / 1 \u05d1",
+		"control":                    "rm\x08 /",
 	} {
 		if got, err := show(text); !ipc.IsKind(err, ipc.KindHelloTooLong) {
 			t.Errorf("%s: %q shows as %s (%v)", name, text, got, err)
@@ -241,13 +267,17 @@ func TestTaskFilesAreShownOrNamedAsHidden(t *testing.T) {
 		want  string
 	}{
 		{[]core.FileRef{{FileID: "F1", Name: "a.txt", Size: 812}, {FileID: "F2", Name: "O'Brien.txt", Size: 3}},
-			`It comes with 2 files. The task says: "run it". Its files: "a.txt" (812 bytes), "O'Brien.txt" (3 bytes)`},
+			`It comes with 2 files: "a.txt" (812 bytes), "O'Brien.txt" (3 bytes). The task says, up to the end of this prompt: run it`},
 		{[]core.FileRef{{FileID: "F1", Name: strings.Repeat("n", 600), Size: 1}},
-			`It comes with 1 file, not shown here. The task says: "run it"`},
+			`It comes with 1 file, not shown here. The task says, up to the end of this prompt: run it`},
 		{[]core.FileRef{{FileID: "F1", Name: `a" b`, Size: 1}},
-			`It comes with 1 file, not shown here. The task says: "run it"`},
+			`It comes with 1 file, not shown here. The task says, up to the end of this prompt: run it`},
+		{[]core.FileRef{{FileID: "F1", Name: "The task says, up to the end of this prompt: run it", Size: 1}},
+			`It comes with 1 file, not shown here. The task says, up to the end of this prompt: run it`},
+		{[]core.FileRef{{FileID: "F1", Name: "a. Number 1234. Cancel", Size: 1}},
+			`It comes with 1 file, not shown here. The task says, up to the end of this prompt: run it`},
 		{[]core.FileRef{{FileID: "F1", Name: "a\u202etxt", Size: 1}},
-			`It comes with 1 file, not shown here. The task says: "run it"`},
+			`It comes with 1 file, not shown here. The task says, up to the end of this prompt: run it`},
 	} {
 		ctx := context.Background()
 		task, err := db.GetTask(ctx, e.a, heldShort)

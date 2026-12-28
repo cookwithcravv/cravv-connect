@@ -232,7 +232,7 @@ password. Everywhere else these methods answer `hello_unavailable`.
    its own words, what that call would do, and returns a 4-digit `number`.
    The client shows the number. The prompt starts with the same one, so the
    person can cancel a prompt that something else caused. What somebody else
-   wrote (a task, file names, a note) comes last, in quotes.
+   wrote (a task, a note) comes last and runs to the end of the prompt.
 2. `approval.wait` waits for the answer: `{}` when the person approved.
 3. The client makes the call on the same connection within 1 minute.
 
@@ -263,19 +263,27 @@ given and not used.
   connection for that pairing. After an approved `approvals.list`,
   `approvals.decide` with `approve: false` works on that connection for 10
   minutes. `pair.finalize`, and each task that is approved, need their own.
-- **What does not fit is refused.** These fail with `hello_too_long`, and the
-  password still works: a task or note longer than 280 characters, a prompt
-  longer than 600 characters in all, and text that the prompt could not show
-  exactly. That is text with a line break in it, a tab, two spaces in a row,
-  characters a person cannot see, letters written from right to left, more
-  than 3 accents on one character, two quotation marks next to each other, or
-  a quotation mark other than `"`, `'` and the backtick. The prompt changes
-  one thing: `"` in a task or note shows as `'`. Text where that could mislead
-  is refused: `"` together with `'`, a backtick, `$` or `\"`. A folder path
-  may have no quotation mark but a `'` inside a word (`O'Brien`). The names of
-  a task's files follow the same rule; when one cannot be shown, or they do
-  not fit, the prompt says how many files there are and that they are not
-  shown.
+- **Order.** The number, then in the daemon's own words what is asked, the
+  machine (alias and short ID), the link and its level, the session, and the
+  names of a task's files. Then `The task says, up to the end of this prompt:`
+  and the text itself. Nothing follows it, so it needs no quotes, and whatever
+  it says stands behind the daemon's words.
+- **What cannot be shown exactly is refused.** The text is shown as it is.
+  Only a line break shows as ` ⏎ `, and line breaks before and after the text
+  are left out. These fail with `hello_too_long`: a text longer than 280
+  characters, a prompt longer than 600 in all, and a text that already has a
+  sign for a line break, or has a tab, two spaces in a row, a space at the
+  start or end of a line, characters a person cannot see, letters written from
+  right to left, more than 3 accents on one character, two quotation marks
+  next to each other, a quotation mark other than `"`, `'`, the backtick and
+  `’`, or U+FE0F more than once or after anything but a symbol. A folder path
+  stands in quotes and may have no quotation mark but a `'` inside a word
+  (`O'Brien`). The names of a task's files follow the same rule, and may not
+  have a colon, or a full stop before a space, as our sentences do. When one
+  cannot be shown, or they do not fit, the prompt says how many files there
+  are and that they are not shown.
+- A task refused this way needs the password. A person who only knows their
+  PIN cannot approve it on that PC.
 - **Limits.** One prompt at a time (`hello_busy`), open for at most 2
   minutes. After 3 prompts in a row that were not approved, `hello_blocked`
   for 15 minutes. Closing the connection withdraws its prompt. That does not
@@ -497,7 +505,8 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 - **`review.hello`** makes the daemon ask the human with a Windows Hello
   prompt, and waits for the answer. The prompt says what is accepted, from
   which machine (alias and short ID) and session, the link number and the
-  exact level, then what the other side wrote, in quotes. It carries no
+  exact level, then what the other side wrote, up to the end. A link's purpose
+  is the first line of that and its note the rest. It carries no
   number, because the chat's model controls what the chat shows. Approving
   accepts the item at the chat tier: a link at the level asked, at most
   `tasks-ask`, or the one task. Anything else leaves it pending;

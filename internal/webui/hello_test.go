@@ -306,3 +306,13 @@ func TestLockedMessageNamesTheRealTime(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// Every action's error goes through message.
+func TestHelloMessages(t *testing.T) {
+	got := message(&ipc.RemoteError{Kind: ipc.KindHelloTooLong})
+	for _, want := range []string{"needs your Windows password", "The Approvals page shows a task in full", "With only a PIN you cannot approve it on this PC yet."} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q does not say %q", got, want)
+		}
+	}
+}

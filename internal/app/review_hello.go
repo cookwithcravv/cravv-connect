@@ -3,7 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
-	"unicode/utf8"
+	"strings"
 
 	"github.com/cookwithcravv/cravv-connect/internal/approve"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
@@ -30,8 +30,8 @@ func (a review) Hello(ctx context.Context, sessionID, item string) (ipc.ReviewDe
 // describeItem is the prompt for a decision asked for in a chat. There is no
 // number to compare, since the chat's model controls what the chat shows. So
 // the text says everything about the item, or there is no prompt: what is
-// decided, by whom and at what level in our words, then what the other side
-// wrote, in quotes.
+// decided, for whom and at what level in our words, then what the other side
+// wrote, up to the end.
 func (a approvals) describeItem(ctx context.Context, req daemon.DecisionRequest, perm core.Permission) (string, error) {
 	l := req.Link
 	from, err := a.remote(ctx, l.Peer, l.RemoteName)
@@ -47,46 +47,29 @@ func (a approvals) describeItem(ctx context.Context, req daemon.DecisionRequest,
 		return "", err
 	}
 	if req.Task != nil {
-		return taskText(req, session, from)
+		return taskText(from, l, session, *req.Task)
 	}
 
-	text := fmt.Sprintf("Accept link %d from %s to your session %q at %s: %s.", l.Num, from, session, perm, may[perm])
+	text := acceptText(from, l, perm, session)
 	if perm != l.Proposed {
 		text += fmt.Sprintf(" It asked for %s.", l.Proposed)
 	}
-	quoted := 0
-	for _, part := range []struct{ label, text string }{{"Its purpose says", l.RemotePurpose}, {"Its note says", l.Note}} {
-		if part.text == "" {
-			continue
+	// Only one text can run to the end. The purpose is always one line, so
+	// with both the first line break is the one between them.
+	var says string
+	switch {
+	case l.RemotePurpose != "" && l.Note != "":
+		if strings.ContainsAny(l.RemotePurpose, "\r\n") {
+			return "", approve.ErrNotExact
 		}
-		q, err := quoteText(part.text)
-		if err != nil {
-			return "", err
-		}
-		if quoted += utf8.RuneCountInString(q) - 2; quoted > maxQuoted {
-			return "", approve.ErrTooLong
-		}
-		text += " " + part.label + ": " + q
+		text += " Its purpose (first line) and its note (the rest) say" + upToTheEnd
+		says, err = atTheEnd(l.RemotePurpose, l.Note)
+	case l.RemotePurpose != "":
+		text += " Its purpose says" + upToTheEnd
+		says, err = atTheEnd(l.RemotePurpose)
+	case l.Note != "":
+		text += " Its note says" + upToTheEnd
+		says, err = atTheEnd(l.Note)
 	}
-	return text, nil
-}
-
-func taskText(req daemon.DecisionRequest, session, from string) (string, error) {
-	says, err := quoteText(req.Task.Instructions)
-	if err != nil {
-		return "", err
-	}
-	action := fmt.Sprintf("Let your session %q carry out a task from %s on link %d at %s.", session, from, req.Link.Num, req.Link.PermissionIn)
-	says = " The task says: " + says
-	files := req.Task.Files
-	if len(files) == 0 {
-		return action + says, nil
-	}
-	action += fmt.Sprintf(" Files that come with it: %d", len(files))
-	if list, ok := fileList(files); ok {
-		if full := action + "." + says + ". Its files: " + list; utf8.RuneCountInString(full) <= approve.MaxPrompt {
-			return full, nil
-		}
-	}
-	return action + ", not shown here." + says, nil
+	return text + says, err
 }

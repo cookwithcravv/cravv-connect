@@ -20,9 +20,13 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 )
 
-// maxQuoted is the longest task or note a prompt quotes, in characters. The
-// whole prompt has a limit of its own (approve.MaxPrompt).
-const maxQuoted = 280
+// maxAtEnd is the longest text of somebody else a prompt shows, in
+// characters. The whole prompt has a limit of its own (approve.MaxPrompt).
+const maxAtEnd = 280
+
+// upToTheEnd introduces that text. Nothing follows it, so the text needs no
+// quotes, and whatever it says stands behind these words of ours.
+const upToTheEnd = ", up to the end of this prompt: "
 
 // approvals adapts the daemon to api.ApprovalPort.
 type approvals struct{ d *daemon.Daemon }
@@ -188,8 +192,8 @@ func (a approvals) taskDecide(ctx context.Context, p ipc.ApprovalsDecideParams) 
 	if err != nil {
 		return said{}, p, err
 	}
-	// The text shows double quotes as apostrophes and may leave the files out:
-	// the hash stands for exactly this task.
+	// The prompt may leave the files out, and line breaks around the text: the
+	// hash stands for exactly this task.
 	exact, err := json.Marshal([]any{t.Peer, l.ID, t.Instructions, t.Files})
 	if err != nil {
 		return said{}, p, err
@@ -202,34 +206,46 @@ func (a approvals) taskDecide(ctx context.Context, p ipc.ApprovalsDecideParams) 
 	if err != nil {
 		return said{}, p, err
 	}
-	text, err := quoteText(t.Instructions)
+	text, err := taskText(from, l, session, t)
+	return said{text, target}, p, err
+}
+
+// taskText asks whether a task may run.
+func taskText(from string, l store.Link, session string, t store.Task) (string, error) {
+	text, err := atTheEnd(t.Instructions)
 	if err != nil {
-		return said{}, p, err
+		return "", err
 	}
-	action := fmt.Sprintf("Let your session %q carry out a task from %s.", session, from)
-	says := " The task says: " + text
+	action := fmt.Sprintf("Let a task from %s on link %d at %s run in your session %q.", from, l.Num, l.PermissionIn, session)
+	text = " The task says" + upToTheEnd + text
 	n := len(t.Files)
 	if n == 0 {
-		return said{action + says, target}, p, nil
+		return action + text, nil
 	}
 	count := fmt.Sprintf(" It comes with %d files", n)
 	if n == 1 {
 		count = " It comes with 1 file"
 	}
 	if list, ok := fileList(t.Files); ok {
-		if full := action + count + "." + says + ". Its files: " + list; approve.Fits(full) {
-			return said{full, target}, p, nil
+		if full := action + count + ": " + list + "." + text; approve.Fits(full) {
+			return full, nil
 		}
 	}
-	return said{action + count + ", not shown here." + says, target}, p, nil
+	return action + count + ", not shown here." + text, nil
+}
+
+// acceptText asks whether to accept a link at perm.
+func acceptText(from string, l store.Link, perm core.Permission, session string) string {
+	return fmt.Sprintf("Accept %s on link %d at %s for your session %q: %s.", from, l.Num, perm, session, may[perm])
 }
 
 // fileList names files with their sizes, or fails when a name cannot be shown
-// exactly.
+// exactly. The names stand before the text of the task, so one that reads like
+// a sentence of ours fails too: ours have a colon, or a full stop and a space.
 func fileList(files []core.FileRef) (string, bool) {
 	out := make([]string, len(files))
 	for i, f := range files {
-		if !shownExactly(f.Name) {
+		if !shownExactly(f.Name) || strings.Contains(f.Name, ":") || strings.Contains(f.Name, ". ") {
 			return "", false
 		}
 		out[i] = fmt.Sprintf(`"%s" (%d bytes)`, f.Name, f.Size)
@@ -269,7 +285,7 @@ func (a approvals) linkDecide(ctx context.Context, p ipc.LinkDecideParams) (said
 		return said{}, p, err
 	}
 	p.Permission = string(perm)
-	return said{fmt.Sprintf("Accept link %d from %s to your session %q at %s: %s.", l.Num, from, session, perm, may[perm]), l.ID}, p, nil
+	return said{acceptText(from, l, perm, session), l.ID}, p, nil
 }
 
 func (a approvals) linkPermit(ctx context.Context, p ipc.LinkPermissionParams) (said, ipc.LinkPermissionParams, error) {
@@ -330,11 +346,11 @@ func (a approvals) connectAs(ctx context.Context, p ipc.LinkConnectAsParams) (sa
 	}
 	note := ""
 	if p.Note != "" {
-		text, err := quoteText(p.Note)
+		text, err := atTheEnd(p.Note)
 		if err != nil {
 			return said{}, p, err
 		}
-		note = " Your note to it says: " + text
+		note = " Your note to it says" + upToTheEnd + text
 	}
 	p.Permission = string(perm)
 	return said{fmt.Sprintf("Ask %s for a link to your session %q, to use it at %s. It can then send messages and files here.%s", to, p.Session, perm, note), session}, p, nil
@@ -355,39 +371,63 @@ func (a approvals) allowPath(_ context.Context, p ipc.AllowPathParams) (said, ip
 	return said{text: `Let every chat on this PC send files from the folder "` + folder + `"`}, p, nil
 }
 
-// quoteText puts text somebody else wrote in quotes it cannot close. The
-// only things it changes are straight double quotes, which become
-// apostrophes, and line breaks around the text, which it drops. Everything
-// that this could make look like something else is refused: a person approves
-// what they read, and what runs is the text itself.
-func quoteText(s string) (string, error) {
-	s = strings.Trim(s, "\r\n")
-	if utf8.RuneCountInString(s) > maxQuoted {
+// atTheEnd returns text somebody else wrote as it stands at the end of a
+// prompt: exactly as it is, with each line break shown as a sign. A person
+// approves what they read and the text itself is what runs, so text that
+// could read as something else is refused, never changed. The only thing left
+// out are line breaks around it.
+//
+// Several texts become one, each on lines of its own.
+func atTheEnd(texts ...string) (string, error) {
+	var lines []string
+	length := 0
+	for _, s := range texts {
+		// Windows ends a line with both. A lone \r is refused below.
+		s = strings.Trim(strings.ReplaceAll(s, "\r\n", "\n"), "\n")
+		length += utf8.RuneCountInString(s)
+		if s == "" || strings.ContainsAny(s, lineBreakSigns) {
+			return "", approve.ErrNotExact
+		}
+		lines = append(lines, strings.Split(s, "\n")...)
+	}
+	if length > maxAtEnd {
 		return "", approve.ErrTooLong
 	}
-	// Any other line break, tab or special space is refused here too. Shown as
-	// a space, a line break would put a command behind the comment before it.
-	if !allVisible(s) {
+	hidden := 0
+	for _, line := range lines {
+		// A space at an end of a line cannot be seen, and can matter.
+		if !allVisible(line) || strings.HasPrefix(line, " ") || strings.HasSuffix(line, " ") || !marksApart(line) {
+			return "", approve.ErrNotExact
+		}
+		hidden += strings.Count(line, emojiSign)
+	}
+	if hidden > 1 {
 		return "", approve.ErrNotExact
 	}
+	// No line has two spaces in a row: they only come from empty lines.
+	return strings.ReplaceAll(strings.Join(lines, " \u23ce "), "  ", " "), nil
+}
+
+const (
+	// lineBreakSigns are the sign that shows a line break, and others that
+	// look like it.
+	lineBreakSigns = "\u23ce\u21b5\u21b2\u2b90\u2424"
+	emojiSign      = "\ufe0f"
+)
+
+// marksApart reports whether no two quotation marks touch, since two can look
+// like one of another kind, and whether all are of the usual kinds. The
+// others quote nothing in a shell but look as if. U+2019 is what phones and
+// editors make of an apostrophe.
+func marksApart(s string) bool {
 	prev := rune(0)
 	for _, r := range s {
-		// Two marks together can look like one of another kind. Marks that are
-		// not on every keyboard quote nothing in a shell, but look as if.
-		if isQuote(r) && (isQuote(prev) || !strings.ContainsRune("\"'`", r)) {
-			return "", approve.ErrNotExact
+		if isQuote(r) && (isQuote(prev) || !strings.ContainsRune("\"'`\u2019", r)) {
+			return false
 		}
 		prev = r
 	}
-	if strings.Contains(s, `"`) {
-		// With both kinds of mark nobody could tell which one ends which. And
-		// what runs inside double quotes does not inside single ones.
-		if strings.ContainsAny(s, "'`$") || strings.Contains(s, `\"`) {
-			return "", approve.ErrNotExact
-		}
-		s = strings.ReplaceAll(s, `"`, "'")
-	}
-	return `"` + s + `"`, nil
+	return true
 }
 
 // shownExactly reports whether a file or folder name can stand in a prompt
@@ -434,6 +474,10 @@ func allVisible(s string) bool {
 		if r == ' ' && prev == ' ' || r != ' ' && !visible(r) {
 			return false
 		}
+		// It makes a symbol an emoji. After anything else nobody sees it.
+		if r == 0xFE0F && !unicode.Is(unicode.So, prev) {
+			return false
+		}
 		if unicode.Is(unicode.M, r) {
 			if marks++; marks > maxMarks || prev == ' ' || prev == 0 {
 				return false
@@ -446,8 +490,8 @@ func allVisible(s string) bool {
 	return true
 }
 
-// visible reports whether r shows as something. U+FE0F only makes the
-// character before it an emoji; the other variation selectors, and the
+// visible reports whether r shows as something. U+FE0F is for allVisible to
+// judge; the other variation selectors, and the
 // characters Unicode wants ignored, can carry text nobody sees.
 func visible(r rune) bool {
 	switch {
