@@ -7,6 +7,10 @@ import (
 	"testing"
 )
 
+// otherRightsPhrase tells a daemon that refuses this window from a broken
+// program. install.ps1 looks for it in what cravv-connect says.
+const otherRightsPhrase = "the daemon is running with other rights"
+
 // What install.ps1 must be to run through iex in Windows PowerShell 5.1,
 // checked on every system. install_windows_test.go runs the script.
 func TestInstallPs1Shape(t *testing.T) {
@@ -46,6 +50,14 @@ func TestInstallPs1Shape(t *testing.T) {
 	}
 	if !strings.Contains(script, "Daemon is running") || !strings.Contains(string(cli), `"Daemon is running (relay %s).\n"`) {
 		t.Error("install.ps1 and `cravv-connect daemon status` disagree on what a running daemon looks like")
+	}
+	// And from the CLI's error that a daemon runs which refuses this window.
+	msgs, err := os.ReadFile("../internal/cli/errors.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(script, "'"+otherRightsPhrase+"'") || !strings.Contains(string(msgs), `otherRightsText = "`+otherRightsPhrase+" ") {
+		t.Errorf("install.ps1 and cravv-connect do not both say %q", otherRightsPhrase)
 	}
 	// One block: no setting or function leaks into the person's session, and
 	// half a script runs nothing.
