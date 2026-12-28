@@ -837,7 +837,9 @@ func TestInstallPs1Processor(t *testing.T) {
 	r := newFakeRelease(t, "v1.2.3", "v1.2.3")
 	eachPowerShell(t, func(t *testing.T, shell string) {
 		p := newPC(t, shell, r)
-		res := p.install("PROCESSOR_ARCHITECTURE=x86", "PROCESSOR_ARCHITEW6432=")
+		// Not with an empty PROCESSOR_ARCHITEW6432: Windows gives a new 64-bit
+		// process that value as its PROCESSOR_ARCHITECTURE.
+		res := p.install("PROCESSOR_ARCHITECTURE=x86")
 		if res.code == 0 {
 			t.Error("installed on x86")
 		}

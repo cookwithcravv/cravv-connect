@@ -28,6 +28,7 @@ func withOffers(t *testing.T, v *v2Node) v2Offers {
 	t.Helper()
 	rules, proj := offerTree(t)
 	offers := NewOfferService(v.st, v.peers, rules, v.net.clock, nil)
+	offers.goos = "linux" // TestNoOffersOnWindows has the refusal there
 	host := NewSessionHost(HostDeps{Offers: offers, Store: v.st, Sessions: v.shared, Clock: v.net.clock})
 	offers.AddObserver(host)
 	v.links.d.Managed = host

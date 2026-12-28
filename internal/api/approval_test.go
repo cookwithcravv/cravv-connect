@@ -109,7 +109,7 @@ func TestApprovedCallsRunOnce(t *testing.T) {
 		{ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: "T1", Approve: true}},
 		{ipc.MethodApprovalsList, ipc.Empty{}},
 		{ipc.MethodLinkPermit, ipc.LinkPermissionParams{Link: 2, Permission: "tasks-auto"}},
-		{ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: "/link"}},
+		{ipc.MethodAllowPathAdd, ipc.AllowPathParams{Path: abs("/link")}},
 		{ipc.MethodResume, ipc.Empty{}},
 		{ipc.MethodResetIdentity, ipc.Empty{}},
 	} {
