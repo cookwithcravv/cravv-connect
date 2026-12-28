@@ -2,8 +2,12 @@ package winrt
 
 import (
 	"errors"
+	"runtime"
+	"syscall"
 	"testing"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestHStringRefusesNUL(t *testing.T) {
@@ -82,5 +86,68 @@ func TestObjectLayout(t *testing.T) {
 	}
 	if iidAsyncInfo.String() != "{00000036-0000-0000-C000-000000000046}" {
 		t.Fatalf("IAsyncInfo = %s", iidAsyncInfo)
+	}
+}
+
+// growStack uses far more stack than a new goroutine has, so the runtime
+// moves the stack, and everything on it, to other memory.
+//
+//go:noinline
+func growStack(depth int) byte {
+	var frame [1024]byte
+	frame[depth%len(frame)] = byte(depth)
+	if depth == 0 {
+		return frame[0]
+	}
+	return growStack(depth-1) + frame[depth%len(frame)]
+}
+
+// fakeObject is a COM object with Go functions as methods.
+func fakeObject(t *testing.T, methods map[int]any) *Object {
+	t.Helper()
+	o := &Object{vtbl: new([32]uintptr)}
+	for slot, fn := range methods {
+		o.vtbl[slot] = syscall.NewCallback(fn)
+	}
+	t.Cleanup(func() { runtime.KeepAlive(o) })
+	return o
+}
+
+// A method can call back into Go (a window procedure does) and grow the
+// stack before it writes its result. The result variable must not have been
+// on that stack, or the method writes to memory that is no longer ours.
+func TestResultsSurviveAMovingStack(t *testing.T) {
+	want := fakeObject(t, nil)
+	o := fakeObject(t, map[int]any{
+		slotQueryInterface: func(_ *Object, _ *windows.GUID, out **Object) uintptr {
+			growStack(256)
+			*out = want
+			return 0
+		},
+		slotFirst: func(_ *Object, arg uintptr, out **Object) uintptr {
+			growStack(256)
+			if arg != 7 {
+				return 0x80070057 // E_INVALIDARG
+			}
+			*out = want
+			return 0
+		},
+	})
+	calls := map[string]func() (*Object, error){
+		"Query":      func() (*Object, error) { return o.Query(&iidAsyncInfo) },
+		"CallObject": func() (*Object, error) { return o.CallObject(slotFirst, 7) },
+	}
+	for name, call := range calls {
+		var got *Object
+		var err error
+		done := make(chan struct{})
+		go func() { // a new goroutine starts with a small stack
+			defer close(done)
+			got, err = call()
+		}()
+		<-done
+		if err != nil || got != want {
+			t.Errorf("%s = %p, %v; want %p", name, got, err, want)
+		}
 	}
 }
