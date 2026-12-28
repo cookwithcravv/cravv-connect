@@ -31,6 +31,14 @@ func guardConsole(interrupts <-chan os.Signal, restore, exit func(), read func()
 				return err
 			case <-time.After(interruptGrace):
 			}
+		} else {
+			// Both may have arrived together.
+			select {
+			case <-interrupts:
+				interrupted()
+				return nil
+			default:
+			}
 		}
 	case <-interrupts:
 		interrupted()

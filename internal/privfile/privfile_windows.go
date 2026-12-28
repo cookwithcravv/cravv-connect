@@ -315,12 +315,11 @@ func (id *identity) accessTo(h windows.Handle) (access, error) {
 			continue
 		case windows.ACCESS_ALLOWED_ACE_TYPE:
 			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-			if sid.Equals(id.user) {
-				user = user || inherited(ace)
-				continue
-			}
-			if sid.Equals(id.system) {
-				system = system || inherited(ace)
+			// Both are the same for a process running as SYSTEM.
+			isUser, isSystem := sid.Equals(id.user), sid.Equals(id.system)
+			user = user || isUser && inherited(ace)
+			system = system || isSystem && inherited(ace)
+			if isUser || isSystem {
 				continue
 			}
 		}

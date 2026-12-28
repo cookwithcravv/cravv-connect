@@ -66,6 +66,20 @@ func TestGuardConsoleInterruptAfterTheReadFailed(t *testing.T) {
 	}
 }
 
+// Ctrl+C and Enter at the same moment: the person still asked to stop.
+func TestGuardConsoleInterruptWithASuccessfulRead(t *testing.T) {
+	for range 20000 { // whichever of the two is seen first
+		interrupts := make(chan os.Signal, 1)
+		steps, _ := guardedRead(t, interrupts, func() error {
+			interrupts <- os.Interrupt
+			return nil
+		})
+		if len(steps) < 2 || steps[0] != "restore" || steps[1] != "exit" {
+			t.Fatalf("steps %v", steps)
+		}
+	}
+}
+
 func TestStopRelayCommand(t *testing.T) {
 	for goos, want := range map[string]string{
 		"darwin": "pkill -x cravv-relay", "linux": "pkill -x cravv-relay", "windows": "taskkill /F /IM cravv-relay.exe",

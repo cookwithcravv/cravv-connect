@@ -91,3 +91,85 @@ func TestWriteFileAtomicNewFile(t *testing.T) {
 		t.Errorf("a new file does not follow its folder: %s", a)
 	}
 }
+
+// A file moved in from another folder keeps the access it had there, until
+// something makes Windows work out the inherited part again. A replacement must
+// not open it to everyone the new folder lets in.
+func TestWriteFileAtomicRefusesWiderFolderAccess(t *testing.T) {
+	tu, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(outside, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + tu.User.Sid.String() + ")(A;OICI;FR;;;WD)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "settings.json")
+	if err := os.Rename(outside, path); err != nil {
+		t.Fatal(err)
+	}
+	before := accessList(t, path)
+	if !strings.HasPrefix(before, "inheriting") || strings.Contains(before, ";WD)") {
+		t.Fatalf("the moved file has %s", before)
+	}
+	if err := writeFileAtomic(path, []byte("new"), 0o600); err == nil || !strings.Contains(err.Error(), "keep who may use") {
+		t.Fatalf("err = %v", err)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "old" {
+		t.Errorf("content %q, %v", b, err)
+	}
+	if after := accessList(t, path); after != before {
+		t.Errorf("access list\n%s, want\n%s", after, before)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("left behind: %v", entries)
+	}
+}
+
+func TestAllowsMore(t *testing.T) {
+	list := func(sddl string) *windows.ACL {
+		sd, err := windows.SecurityDescriptorFromString(sddl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dacl, _, err := sd.DACL()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dacl
+	}
+	const target = "D:(A;;FR;;;WD)(A;;FA;;;SY)"
+	for _, c := range []struct {
+		name string
+		got  *windows.ACL
+		want bool
+	}{
+		{"same", list(target), false},
+		{"other order, marked inherited", list("D:(A;ID;FA;;;SY)(A;ID;FR;;;WD)"), false},
+		{"less", list("D:(A;;FR;;;SY)"), false},
+		{"another group", list("D:(A;;FA;;;SY)(A;;FR;;;BU)"), true},
+		{"more rights", list("D:(A;;FA;;;WD)"), true},
+		{"a denial", list("D:(D;;FA;;;BU)(A;;FA;;;SY)"), false},
+		{"no list at all", nil, true},
+	} {
+		if got, err := allowsMore(c.got, list(target)); err != nil || got != c.want {
+			t.Errorf("%s: %v, %v, want %v", c.name, got, err, c.want)
+		}
+	}
+	if more, err := allowsMore(nil, nil); err != nil || more {
+		t.Errorf("both without a list: %v, %v", more, err)
+	}
+}
