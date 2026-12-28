@@ -7,7 +7,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 )
@@ -119,7 +121,8 @@ func TestReviewWithWindowsHello(t *testing.T) {
 	person := &helloPerson{answer: func() error { return hello.ErrCancelled }}
 	r := NewRelay(t)
 	a := NewNode(t, r, "alice", NodeOptions{AdminToken: AdminToken})
-	b := NewNode(t, r, "bob", NodeOptions{Hello: person})
+	clock := core.NewFakeClock(time.Now())
+	b := NewNode(t, r, "bob", NodeOptions{Hello: person, Clock: clock})
 	Pair(t, a, b)
 	lead := a.Share("claude", "lead", "private")
 	trainer := b.Share("claude", "trainer", "all-peers")
@@ -135,6 +138,9 @@ func TestReviewWithWindowsHello(t *testing.T) {
 	person.mu.Lock()
 	person.answer = func() error { return nil }
 	person.mu.Unlock()
+	// Not at once: the person just said no.
+	wantKind(t, TryCall(trainer.C, ipc.MethodReviewHello, item, nil), ipc.KindHelloBusy)
+	clock.Advance(time.Minute)
 	var res ipc.ReviewDecideResult
 	Call(t, trainer.C, ipc.MethodReviewHello, item, &res)
 	if res.Outcome != "accepted" || res.Permission != "tasks-ask" || res.Link != in.Link {

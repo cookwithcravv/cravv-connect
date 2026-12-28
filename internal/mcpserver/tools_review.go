@@ -210,17 +210,17 @@ func (r *reviewer) answered(ctx context.Context, state string, responses mcp.Inp
 	if !ok || r.now().After(round.expires) {
 		return "Those forms expired or were already answered; call review_pending again.", nil
 	}
-	lines := make([]string, 0, len(round.items))
+	out := report{r: r}
 	for _, item := range slices.Sorted(maps.Keys(round.items)) {
 		it := round.items[item]
 		ans, real := realAnswer(it, responses[item])
 		if real {
-			lines = append(lines, r.apply(ctx, it, ans))
+			out.add(r.apply(ctx, it, ans))
 		} else {
-			lines = append(lines, r.fallback(ctx, it))
+			out.unanswered(ctx, it)
 		}
 	}
-	return strings.Join(lines, "\n"), nil
+	return out.text(ctx), nil
 }
 
 // pruneRounds drops rounds whose forms were never answered in time.
@@ -289,27 +289,77 @@ func (r *reviewer) review(ctx context.Context, ss *mcp.ServerSession) (string, e
 	if len(list.Items) == 0 {
 		return "Nothing is waiting for a decision.", nil
 	}
-	lines := make([]string, 0, len(list.Items))
+	out := report{r: r}
 	for _, it := range list.Items {
-		lines = append(lines, r.one(ctx, ss, it))
+		r.one(ctx, ss, it, &out)
 	}
-	return strings.Join(lines, "\n"), nil
+	return out.text(ctx), nil
 }
 
-// one handles one item and returns a line for the model.
-func (r *reviewer) one(ctx context.Context, ss *mcp.ServerSession, it ipc.ReviewItemView) string {
+// report collects the lines of one review_pending call for the model.
+type report struct {
+	r     *reviewer
+	lines []string
+	// left are the items without an answer on Windows. Their prompts come
+	// last: what the person did answer is applied before any of them.
+	left []ipc.ReviewItemView
+}
+
+func (o *report) add(line string) { o.lines = append(o.lines, line) }
+
+// unanswered handles an item whose form was not answered or not shown.
+func (o *report) unanswered(ctx context.Context, it ipc.ReviewItemView) {
+	if o.r.goos == "windows" {
+		o.left = append(o.left, it)
+		return
+	}
+	o.add(o.r.fallback(ctx, it))
+}
+
+// text shows the prompts that are left and returns all lines. One prompt that
+// the person did not approve ends it: three of them would block Windows Hello
+// for everything on this machine.
+func (o *report) text(ctx context.Context) string {
+	for i, it := range o.left {
+		line, stop := o.r.hello(ctx, it)
+		o.add(line)
+		if rest := o.left[i+1:]; stop && len(rest) > 0 {
+			o.add(stillWaiting(rest))
+			break
+		}
+	}
+	return strings.Join(o.lines, "\n")
+}
+
+func stillWaiting(rest []ipc.ReviewItemView) string {
+	ids := make([]string, len(rest))
+	for i, it := range rest {
+		ids[i] = it.Item
+	}
+	what := "items wait"
+	if len(rest) == 1 {
+		what = "item waits"
+	}
+	return fmt.Sprintf("%d more %s (%s); ask the human before calling review_pending again.", len(rest), what, strings.Join(ids, ", "))
+}
+
+// one handles one item and adds what the model should know to out.
+func (r *reviewer) one(ctx context.Context, ss *mcp.ServerSession, it ipc.ReviewItemView, out *report) {
 	if ans, ok := r.take(it.Item); ok {
-		return r.apply(ctx, it, ans)
+		out.add(r.apply(ctx, it, ans))
+		return
 	}
 	if !r.claim(it.Item) {
-		return fmt.Sprintf("%s: a form for it is already open; wait for the human.", it.Item)
+		out.add(fmt.Sprintf("%s: a form for it is already open; wait for the human.", it.Item))
+		return
 	}
 	ans, answered := r.ask(ctx, ss, it)
 	r.release(it.Item)
 	if answered {
-		return r.apply(ctx, it, ans)
+		out.add(r.apply(ctx, it, ans))
+		return
 	}
-	return r.fallback(ctx, it)
+	out.unanswered(ctx, it)
 }
 
 // ask shows the item's form. It reports a decision only for a real
@@ -431,9 +481,6 @@ func outcome(item string, res ipc.ReviewDecideResult) string {
 // fallback shows the item's confirmation code on the desktop, or explains
 // the terminal path when this machine cannot show notifications.
 func (r *reviewer) fallback(ctx context.Context, it ipc.ReviewItemView) string {
-	if r.goos == "windows" {
-		return r.hello(ctx, it)
-	}
 	err := r.c.Call(ctx, ipc.MethodReviewCode, ipc.ReviewItemParams{Item: it.Item}, nil)
 	switch {
 	case err == nil:
@@ -450,30 +497,33 @@ func (r *reviewer) fallback(ctx context.Context, it ipc.ReviewItemView) string {
 }
 
 // hello has the daemon ask the human with a Windows Hello prompt, and waits
-// for the answer.
-func (r *reviewer) hello(ctx context.Context, it ipc.ReviewItemView) string {
+// for the answer. stop says that no other prompt should follow.
+func (r *reviewer) hello(ctx context.Context, it ipc.ReviewItemView) (line string, stop bool) {
 	var res ipc.ReviewDecideResult
 	err := r.c.Call(ctx, ipc.MethodReviewHello, ipc.ReviewItemParams{Item: it.Item}, &res)
 	if err == nil {
-		return outcome(it.Item, res)
+		return outcome(it.Item, res), false
 	}
 	var why string
 	switch {
 	case ipc.IsKind(err, ipc.KindHelloCancelled):
+		stop = true
 		why = fmt.Sprintf("the human did not approve the Windows Hello prompt, so it still waits. Ask them before you show it again. "+
 			"If they do not want it, call review_pending with item %q and decision reject.", it.Item)
 	case ipc.IsKind(err, ipc.KindHelloBusy):
-		why = "another Windows Hello prompt is open or was just closed. When the human is done with it, call review_pending again."
+		stop = true
+		why = "another Windows Hello prompt is open, or one was just closed without an approval. Ask the human first, and wait a minute before you call review_pending again."
 	case ipc.IsKind(err, ipc.KindHelloTooLong):
 		why = "a Windows Hello prompt cannot show all of it, so the human reads it and decides elsewhere: " + passwordPath(it) + "."
 	case ipc.IsKind(err, ipc.KindHelloBlocked):
+		stop = true
 		why = "too many Windows Hello prompts were not approved, so there are none for up to 15 minutes. Until then the human decides with their password: " + passwordPath(it) + "."
 	case ipc.IsKind(err, ipc.KindHelloUnavailable):
 		why = "no answer from a form, and Windows Hello is not available on this machine. The human decides with their password: " + passwordPath(it) + "."
 	default:
-		return fmt.Sprintf("%s: %v", it.Item, err)
+		return fmt.Sprintf("%s: %v", it.Item, err), false
 	}
-	return fmt.Sprintf("%s (%s from %s/%s): %s", it.Item, describe(it), it.Machine, it.Session, why)
+	return fmt.Sprintf("%s (%s from %s/%s): %s", it.Item, describe(it), it.Machine, it.Session, why), stop
 }
 
 func describe(it ipc.ReviewItemView) string {

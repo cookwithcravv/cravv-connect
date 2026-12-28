@@ -3,10 +3,12 @@ package app
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/audit"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
@@ -71,6 +73,15 @@ func TestReviewHelloAcceptsALink(t *testing.T) {
 	}
 	if _, err := e.reviewHello(e.chat, linkItem(l)); !ipc.IsKind(err, ipc.KindNotFound) {
 		t.Fatalf("a second time: %v", err)
+	}
+	// The audit log tells it from an answer in a form. The tier is the same.
+	var got ipc.AuditReadResult
+	if err := e.chat.Call(context.Background(), ipc.MethodAuditRead, ipc.AuditReadParams{Limit: 10}, &got); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(got.Events, func(ev audit.Event) bool { return ev.Type == audit.EvLinkAccept })
+	if i < 0 || got.Events[i].Detail["authority"] != "chat" || got.Events[i].Detail["via"] != "hello" {
+		t.Fatalf("audit %+v", got.Events)
 	}
 }
 

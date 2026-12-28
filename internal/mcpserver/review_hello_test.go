@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -28,10 +29,12 @@ type helloDaemon struct {
 	*reviewDaemon
 	hmu   sync.Mutex
 	asked []string
+	errs  map[string]error // by item, before err
+	order []string         // decisions and prompts as they came
 }
 
 func newHelloDaemon(t *testing.T, goos string, err error, items ...ipc.ReviewItemView) *helloDaemon {
-	h := &helloDaemon{}
+	h := &helloDaemon{errs: map[string]error{}}
 	h.reviewDaemon = newReviewDaemon(t, items...)
 	h.goos = goos
 	h.handle(ipc.MethodReviewHello, ipc.GateSession, func(_ *ipc.ConnState, raw json.RawMessage) (any, error) {
@@ -40,6 +43,11 @@ func newHelloDaemon(t *testing.T, goos string, err error, items ...ipc.ReviewIte
 		h.hmu.Lock()
 		defer h.hmu.Unlock()
 		h.asked = append(h.asked, p.Item)
+		decided, _ := h.got()
+		h.order = append(h.order, fmt.Sprintf("%s after %d answers", p.Item, len(decided)))
+		if e := h.errs[p.Item]; e != nil {
+			return nil, e
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -69,7 +77,7 @@ func TestReviewOnWindowsUsesHello(t *testing.T) {
 		{"", askItem, []string{"link-3: accepted; link 3 now lets the other side do tasks-ask."}},
 		{"", taskItem, []string{"task-T1: approved by the human; the task is in check_inbox now."}},
 		{ipc.KindHelloCancelled, askItem, []string{"did not approve", "still waits", `item "link-3" and decision reject`}},
-		{ipc.KindHelloBusy, askItem, []string{"another Windows Hello prompt", "call review_pending again"}},
+		{ipc.KindHelloBusy, askItem, []string{"another Windows Hello prompt", "wait a minute before you call review_pending again"}},
 		{ipc.KindHelloTooLong, taskItem, []string{"cannot show all of it", "cravv-connect approvals", webApprovals}},
 		{ipc.KindHelloBlocked, askItem, []string{"15 minutes", "cravv-connect link accept 3", webApprovals}},
 		{ipc.KindHelloUnavailable, askItem, []string{"not available", "cravv-connect link accept 3", webApprovals}},
@@ -214,5 +222,70 @@ func TestShareSaysWhenThereIsNoListener(t *testing.T) {
 	callTool(t, cs, "links", nil)
 	if !shared.NoListener || !back.NoListener {
 		t.Errorf("share %+v, reattach %+v", shared, back)
+	}
+}
+
+// Three cancelled prompts block Windows Hello everywhere for 15 minutes, so
+// one review_pending call must not go on after the person said no.
+func TestReviewOnWindowsStopsAfterANo(t *testing.T) {
+	a, b, c := askItem, autoItem, taskItem
+	for _, tc := range []struct {
+		name    string
+		errs    map[string]error
+		prompts []string
+		rest    string
+	}{
+		{"cancelled first", map[string]error{a.Item: helloErrors[ipc.KindHelloCancelled]}, []string{a.Item}, "2 more items wait (link-4, task-T1); ask the human before calling review_pending again."},
+		{"busy first", map[string]error{a.Item: helloErrors[ipc.KindHelloBusy]}, []string{a.Item}, "2 more items wait (link-4, task-T1); ask the human before calling review_pending again."},
+		{"blocked first", map[string]error{a.Item: helloErrors[ipc.KindHelloBlocked]}, []string{a.Item}, "2 more items wait (link-4, task-T1); ask the human before calling review_pending again."},
+		{"approved, then cancelled", map[string]error{b.Item: helloErrors[ipc.KindHelloCancelled]}, []string{a.Item, b.Item}, "1 more item waits (task-T1); ask the human before calling review_pending again."},
+		{"too long, then approved", map[string]error{a.Item: helloErrors[ipc.KindHelloTooLong]}, []string{a.Item, b.Item, c.Item}, ""},
+		{"cancelled last", map[string]error{c.Item: helloErrors[ipc.KindHelloCancelled]}, []string{a.Item, b.Item, c.Item}, ""},
+	} {
+		for _, proto := range reviewProtos {
+			for _, forms := range []bool{false, true} { // forms that the person closes
+				t.Run(fmt.Sprintf("%s/%s/forms %v", tc.name, proto, forms), func(t *testing.T) {
+					d := newHelloDaemon(t, "windows", nil, a, b, c)
+					d.errs = tc.errs
+					var copts *mcp.ClientOptions
+					if forms {
+						copts = (&human{answer: answering("decline", nil)}).opts()
+					}
+					cs, _ := connectWith(t, d.daemonFake, "claude-code", Options{}, copts, proto)
+					text, isErr := callTool(t, cs, "review_pending", nil)
+					if isErr || !slices.Equal(d.prompts(), tc.prompts) {
+						t.Fatalf("prompts %v, want %v\n%s", d.prompts(), tc.prompts, text)
+					}
+					if tc.rest == "" && strings.Contains(text, "more item") || !strings.HasSuffix(text, tc.rest) {
+						t.Errorf("%s", text)
+					}
+				})
+			}
+		}
+	}
+}
+
+// What the person answered in forms is applied before any prompt, whatever
+// comes of that.
+func TestReviewOnWindowsAppliesAnswersFirst(t *testing.T) {
+	for _, proto := range reviewProtos {
+		t.Run(proto, func(t *testing.T) {
+			d := newHelloDaemon(t, "windows", helloErrors[ipc.KindHelloCancelled], askItem, autoItem, taskItem)
+			h := &human{answer: func(p *mcp.ElicitParams) (*mcp.ElicitResult, error) {
+				if strings.Contains(p.Message, "sent a task") {
+					return &mcp.ElicitResult{Action: "accept", Content: map[string]any{"decision": "reject"}}, nil
+				}
+				return &mcp.ElicitResult{Action: "decline"}, nil
+			}}
+			cs, _ := connectWith(t, d.daemonFake, "claude-code", Options{}, h.opts(), proto)
+			text, _ := callTool(t, cs, "review_pending", nil)
+			decided, _ := d.got()
+			d.hmu.Lock()
+			defer d.hmu.Unlock()
+			if len(decided) != 1 || decided[0].Item != "task-T1" || !slices.Equal(d.order, []string{"link-3 after 1 answers"}) ||
+				!strings.Contains(text, "task-T1: rejected") || !strings.HasSuffix(text, "1 more item waits (link-4); ask the human before calling review_pending again.") {
+				t.Fatalf("decided %+v, prompts %v\n%s", decided, d.order, text)
+			}
+		})
 	}
 }

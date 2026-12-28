@@ -115,6 +115,17 @@ func (h *HookService) SetListener(sessionID string, has bool) {
 	}
 }
 
+// SessionAway implements SessionObserver (nothing to do).
+func (h *HookService) SessionAway(context.Context, store.SharedSession) {}
+
+// SessionBack implements SessionObserver (nothing to do).
+func (h *HookService) SessionBack(context.Context, store.SharedSession) {}
+
+// SessionClosed implements SessionObserver.
+func (h *HookService) SessionClosed(_ context.Context, s store.SharedSession) {
+	h.SetListener(s.ID, true) // nothing to remember
+}
+
 func (h *HookService) hasListener(sessionID string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()

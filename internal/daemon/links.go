@@ -363,7 +363,11 @@ func (s *LinkService) decide(ctx context.Context, num int64, ans DecisionAnswer,
 	if _, err := s.d.Sender.SendEnvelope(ctx, l.Peer, core.KindLinkAccepted, "", body); err != nil {
 		return l, err
 	}
-	s.recordLink(ctx, audit.EvLinkAccept, l, map[string]any{"permission": string(perm), "authority": auth.String()})
+	detail := map[string]any{"permission": string(perm), "authority": auth.String()}
+	if ans.Via != "" {
+		detail["via"] = ans.Via
+	}
+	s.recordLink(ctx, audit.EvLinkAccept, l, detail)
 	return l, nil
 }
 

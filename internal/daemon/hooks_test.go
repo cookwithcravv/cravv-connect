@@ -246,3 +246,17 @@ func TestHooksOfAChatWithoutAListener(t *testing.T) {
 		t.Errorf("with a listener: %q", a.Notice)
 	}
 }
+
+// A closed session leaves nothing behind.
+func TestHooksForgetAClosedSession(t *testing.T) {
+	e := newHookEnv(t)
+	e.shared.AddObserver(e.hooks)
+	s, _ := e.share(t, "lead")
+	e.hooks.SetListener(s.ID, false)
+	if err := e.shared.Close(context.Background(), s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.hooks.silent); n != 0 {
+		t.Fatalf("%d entries left", n)
+	}
+}

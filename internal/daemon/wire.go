@@ -279,6 +279,7 @@ func assemble(opts Options, db store.Store) (*Daemon, error) {
 	d.approvals = approve.New(opts.Hello, opts.Clock, lg, db)
 	d.codes = NewConfirmCodes(opts.Clock, opts.Desktop, WithCodeState(db))
 	d.hooks = NewHookService(d.shared, d.attend)
+	d.shared.AddObserver(d.hooks)
 	d.assembleManaged(db, lg)
 	d.svc.Store(d.build(identity))
 	// No connection survives a restart: every open session is away until

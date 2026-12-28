@@ -499,7 +499,10 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
   `review.decide` rejects without a prompt. The limits of section 4.1 apply:
   `hello_too_long` also when a link's purpose and note together are longer
   than 280 characters, `hello_cancelled`, `hello_busy`, `hello_blocked`, and
-  `hello_unavailable` everywhere but on Windows. If the item changed while the
+  `hello_unavailable` everywhere but on Windows. After a prompt that was not
+  approved the session gets no other one for a minute (`hello_busy`). The
+  prompt is withdrawn when its item is decided elsewhere, changes, or its link
+  closes. If the item changed while the
   prompt was open, or the kill switch was used, nothing is accepted
   (`approval_changed`, or `bad_transition` when it was decided elsewhere).
 - **`hook.counts`** answers a Claude Code hook for the chat `session_id`

@@ -5,11 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 )
 
@@ -66,14 +69,26 @@ type ReviewDeps struct {
 // session's human, applied with AuthChat through a Decider (an elicitation
 // answer, or an answer carrying a confirmation code), so the chat can never
 // grant tasks-auto or raise a permission.
-type ReviewService struct{ d ReviewDeps }
+type ReviewService struct {
+	d ReviewDeps
+
+	mu    sync.Mutex
+	hello map[string]helloTurn // by session
+}
+
+// helloTurn is a session's open Windows Hello prompt, or its last one that
+// the person did not approve.
+type helloTurn struct {
+	open      bool
+	cancelled time.Time
+}
 
 // NewReviewService builds the service.
 func NewReviewService(d ReviewDeps) *ReviewService {
 	if d.RateLimit == nil {
 		d.RateLimit = NewRateLimiter(d.Clock, ReviewPerMinute, time.Minute)
 	}
-	return &ReviewService{d: d}
+	return &ReviewService{d: d, hello: map[string]helloTurn{}}
 }
 
 // Pending lists the session's pending decisions, oldest first. Each call
@@ -141,6 +156,7 @@ func (s *ReviewService) Decide(ctx context.Context, session, id string, d Decide
 	}
 	if hd, ok := d.(HelloDecider); ok {
 		hd.item = it
+		hd.Ask = s.ask(session, it, hd.Ask)
 		d = hd
 	}
 	if it.Task == nil {
@@ -156,6 +172,83 @@ func (s *ReviewService) Decide(ctx context.Context, session, id string, d Decide
 	}
 	s.d.Codes.Forget(id)
 	return it.Link, &t, nil
+}
+
+// ask wraps show, which shows a Windows Hello prompt for the session's item.
+// After a cancel the session gets no other prompt for HelloPause: its chat
+// should ask the person first. And a prompt with nothing left to decide, or
+// about an item that changed, is withdrawn.
+func (s *ReviewService) ask(session string, it ReviewItem, show func(ctx context.Context, method, text string) error) func(ctx context.Context, method, text string) error {
+	return func(ctx context.Context, method, text string) error {
+		if err := s.beginHello(session); err != nil {
+			return err
+		}
+		watched, withdraw := context.WithCancelCause(ctx)
+		watching := make(chan struct{})
+		go func() {
+			defer close(watching)
+			s.watch(watched, session, it, withdraw)
+		}()
+		err := show(watched, method, text)
+		gone := errors.Is(context.Cause(watched), ErrItemChanged)
+		s.endHello(session, errors.Is(err, hello.ErrCancelled) && watched.Err() == nil)
+		withdraw(nil)
+		<-watching
+		if err != nil && gone {
+			return ErrItemChanged
+		}
+		return err
+	}
+}
+
+// watch withdraws the prompt once the item is no longer the pending one that
+// it shows. An item can end in many ways (decided in the CLI, the link closed
+// or lowered, the peer cut off, the time over), so it looks at the item
+// itself.
+func (s *ReviewService) watch(ctx context.Context, session string, it ReviewItem, withdraw context.CancelCauseFunc) {
+	tick := time.NewTicker(helloWatchEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		now, err := s.item(ctx, session, it.ID)
+		if errors.Is(err, core.ErrNotFound) || err == nil && itemPrint(now.Link, now.Task) != itemPrint(it.Link, it.Task) {
+			withdraw(ErrItemChanged)
+			return
+		}
+	}
+}
+
+// beginHello takes the session's turn for a prompt.
+func (s *ReviewService) beginHello(session string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.d.Clock.Now()
+	maps.DeleteFunc(s.hello, func(_ string, t helloTurn) bool {
+		since := now.Sub(t.cancelled) // a clock set back must not stretch it
+		return !t.open && (since < 0 || since >= HelloPause)
+	})
+	if t, ok := s.hello[session]; ok {
+		if t.open {
+			return hello.ErrBusy
+		}
+		return errHelloPause
+	}
+	s.hello[session] = helloTurn{open: true}
+	return nil
+}
+
+func (s *ReviewService) endHello(session string, cancelled bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cancelled {
+		s.hello[session] = helloTurn{cancelled: s.d.Clock.Now()}
+	} else {
+		delete(s.hello, session)
+	}
 }
 
 // ShowCode shows the item's confirmation code in a desktop notification
@@ -256,7 +349,7 @@ func (h HelloDecider) Decide(ctx context.Context, req DecisionRequest) (Decision
 	if shown != itemPrint(h.item.Link, h.item.Task) {
 		return DecisionAnswer{}, ErrItemChanged
 	}
-	ans := DecisionAnswer{Accept: true}
+	ans := DecisionAnswer{Accept: true, Via: "hello"}
 	if req.Task == nil {
 		ans.Permission = core.MinPermission(req.Link.Proposed, core.PermTasksAsk)
 	}
@@ -282,6 +375,17 @@ func (h HelloDecider) Decide(ctx context.Context, req DecisionRequest) (Decision
 	}
 	return ans, nil
 }
+
+const (
+	// HelloPause is how long a session gets no prompt after one that the
+	// person did not approve.
+	HelloPause = time.Minute
+	// helloWatchEvery is how often an open prompt's item is looked at.
+	helloWatchEvery = 250 * time.Millisecond
+)
+
+// errHelloPause is hello.ErrBusy to callers: a little later it works again.
+var errHelloPause = fmt.Errorf("%w: the last prompt for this chat was not approved; ask the human, and wait a minute", hello.ErrBusy)
 
 // ErrItemChanged: the item is no longer what the prompt showed.
 var ErrItemChanged = errors.New("this is no longer what the prompt showed, so nothing was accepted: call review_pending again")
