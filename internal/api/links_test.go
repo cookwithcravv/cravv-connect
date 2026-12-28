@@ -28,7 +28,7 @@ func TestShareBindsTheConnection(t *testing.T) {
 	if res.WakeToken != "wake-S1" || res.ReattachToken != "reattach-S1" || res.Session.Name != "lead" {
 		t.Fatalf("share result %+v", res)
 	}
-	if got := lw.last(); got != "share claude /work/proj lead all-peers" {
+	if got := lw.last(); got != "share claude "+abs("/work/proj")+" lead all-peers" {
 		t.Fatalf("share used %q: agent and folder must come from the registration", got)
 	}
 	if err := c.Call(bg, ipc.MethodSessionShare, ipc.SessionShareParams{Name: "again"}, nil); !errors.Is(err, ipc.ErrBadRequest) {

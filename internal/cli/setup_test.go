@@ -327,7 +327,7 @@ func TestSetupStartsLANRelay(t *testing.T) {
 	if cfg := r.config(t); cfg.RelayURL != "http://alices-mac.local:8787" {
 		t.Fatalf("relay %q", cfg.RelayURL)
 	}
-	if !strings.HasSuffix(s.logPath, "/relay.log") || !strings.Contains(r.out.String(), "Started a LAN test relay at http://alices-mac.local:8787 (log: ") {
+	if filepath.Base(s.logPath) != "relay.log" || !strings.Contains(r.out.String(), "Started a LAN test relay at http://alices-mac.local:8787 (log: ") {
 		t.Fatalf("log %s\n%s", s.logPath, r.out.String())
 	}
 	if slices.Contains(r.prompt.asked, "password: Relay admin token (only for the relay's first machine; press Enter if another machine is already on it): ") {

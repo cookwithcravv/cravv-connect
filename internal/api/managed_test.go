@@ -256,7 +256,7 @@ func TestManagedOpenHoldsUntilTheConnectionEnds(t *testing.T) {
 func TestRunBoundFilesUseTheManagedFolder(t *testing.T) {
 	w, _, dial := managedServer(t)
 	c := dial()
-	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "claude", ProjectDir: "/"}, nil); err != nil {
+	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "claude", ProjectDir: abs("/")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Call(bg, ipc.MethodSessionRunBind, ipc.RunBindParams{RunToken: "run-token"}, nil); err != nil {
@@ -265,7 +265,7 @@ func TestRunBoundFilesUseTheManagedFolder(t *testing.T) {
 	if err := c.Call(bg, ipc.MethodFileSend, ipc.FileSendParams{Link: 4, Path: "out/model.bin"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := w.lastCall(); got != "file S-run 4 /srv/managed out/model.bin" {
+	if got := w.lastCall(); got != "file S-run 4 "+abs("/srv/managed")+" out/model.bin" {
 		t.Fatalf("file sent as %q", got)
 	}
 }

@@ -184,7 +184,7 @@ func TestSessionRegisterValidation(t *testing.T) {
 	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{ProjectDir: abs("/p")}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if h.w.lastCall() != "register agent /p" {
+	if h.w.lastCall() != "register agent "+abs("/p") {
 		t.Fatalf("empty agent not defaulted: %q", h.w.lastCall())
 	}
 	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "y", ProjectDir: abs("/p")}, nil); !errors.Is(err, ipc.ErrBadRequest) {
@@ -426,7 +426,7 @@ func TestFilesAndControl(t *testing.T) {
 	if err := c.Call(bg, ipc.MethodFileSend, ipc.FileSendParams{Link: 4, Path: "a.txt"}, &fr); err != nil || fr.FileID != "F1" {
 		t.Fatalf("file.send: %v", err)
 	}
-	if h.w.lastCall() != "file S1 4 /work/proj a.txt" {
+	if h.w.lastCall() != "file S1 4 "+abs("/work/proj")+" a.txt" {
 		t.Fatalf("file.send args %q", h.w.lastCall())
 	}
 	h.w.files["F2"] = store.FileRecord{FileID: "F2", Direction: store.TaskInbound, Peer: gpuID, Name: "x.bin", State: store.FileHeld, Size: 9}
@@ -463,7 +463,7 @@ func TestHookCounts(t *testing.T) {
 	if err := c.Call(bg, ipc.MethodHookCounts, q, &r); err != nil {
 		t.Fatal(err)
 	}
-	if r.Notice != h.w.notice || r.Unread != 2 || h.w.lastCall() != "hook /work/proj chat-1 Stop true" {
+	if r.Notice != h.w.notice || r.Unread != 2 || h.w.lastCall() != "hook "+abs("/work/proj")+" chat-1 Stop true" {
 		t.Fatalf("%+v, call %q", r, h.w.lastCall())
 	}
 }
