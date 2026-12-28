@@ -32,12 +32,17 @@ type Rotating struct {
 	size int64
 
 	// appendOnFail keeps writing to the current file when it cannot be
-	// renamed, and tries again on the next write. Windows needs it: a file
-	// another program has open there cannot be renamed, so without it anyone
-	// following the log would end the daemon's logging for good.
+	// renamed, and tries again after some more growth. Windows needs it: a
+	// file another program has open there cannot be renamed, so without it
+	// anyone following the log would end the daemon's logging for good.
 	appendOnFail bool
-	rename       func(from, to string) error // os.Rename; tests replace it
-	free         int                         // the empty path.<free> a failed rotation left (0: none)
+	closed       bool  // by Close, so not to be opened again
+	retryAt      int64 // the size to pass before a failed rotation is tried again (0: none failed)
+	free         int   // the empty path.<free> a failed rotation left (0: none)
+
+	// Tests replace these.
+	rename   func(from, to string) error
+	openFile func(path string, flag int) (*os.File, error)
 }
 
 // Open opens (or creates private) path for appending. maxBytes <= 0 and
@@ -50,7 +55,7 @@ func Open(path string, maxBytes int64, keep int) (*Rotating, error) {
 		keep = DefaultKeep
 	}
 	r := &Rotating{path: path, max: maxBytes, keep: keep,
-		appendOnFail: runtime.GOOS == "windows", rename: os.Rename}
+		appendOnFail: runtime.GOOS == "windows", rename: os.Rename, openFile: privfile.OpenFile}
 	if err := r.open(); err != nil {
 		return nil, err
 	}
@@ -58,7 +63,7 @@ func Open(path string, maxBytes int64, keep int) (*Rotating, error) {
 }
 
 func (r *Rotating) open() error {
-	f, err := privfile.OpenFile(r.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY)
+	f, err := r.openFile(r.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY)
 	if err != nil {
 		return err
 	}
@@ -76,12 +81,20 @@ func (r *Rotating) Write(p []byte) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.f == nil {
-		return 0, fs.ErrClosed
+		if r.closed || !r.appendOnFail {
+			return 0, fs.ErrClosed
+		}
+		if err := r.open(); err != nil {
+			return 0, err
+		}
 	}
-	if r.size > 0 && r.size+int64(len(p)) > r.max {
+	if next := r.size + int64(len(p)); r.size > 0 && next > r.max && next > r.retryAt {
 		if err := r.rotate(); err != nil {
-			if !r.appendOnFail || r.open() != nil {
+			if !r.appendOnFail {
 				return 0, err
+			}
+			if err := r.open(); err != nil {
+				return 0, err // the next write tries to open it again
 			}
 		}
 	}
@@ -98,6 +111,7 @@ func (r *Rotating) rotate() error {
 		return err
 	}
 	r.f = nil
+	r.retryAt = r.size + r.max/10
 	if r.free == 0 {
 		if err := os.Remove(r.old(r.keep)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -109,6 +123,7 @@ func (r *Rotating) rotate() error {
 			return err
 		}
 	}
+	r.retryAt = 0
 	return r.open()
 }
 
@@ -124,6 +139,7 @@ func (r *Rotating) old(i int) string {
 func (r *Rotating) Close() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.closed = true
 	if r.f == nil {
 		return nil
 	}

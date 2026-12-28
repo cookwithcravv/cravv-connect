@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 )
@@ -110,7 +109,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
+	tmp, setAccess, err := createTemp(path, perm)
 	if err != nil {
 		return err
 	}
@@ -119,13 +118,9 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		tmp.Close()
 		return err
 	}
-	// On Windows a mode is only the read-only flag. Who may use the file is
-	// inherited from the agent's own folder.
-	if runtime.GOOS != "windows" {
-		if err := tmp.Chmod(perm); err != nil {
-			tmp.Close()
-			return err
-		}
+	if err := setAccess(); err != nil {
+		tmp.Close()
+		return err
 	}
 	if err := tmp.Close(); err != nil {
 		return err

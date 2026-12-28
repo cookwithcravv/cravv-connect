@@ -2,6 +2,7 @@ package logfile
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -133,5 +134,59 @@ func TestFailedRotationIsAnError(t *testing.T) {
 	w.Write([]byte("aaaa\n"))
 	if _, err := w.Write([]byte("bbbb\n")); err == nil || err.Error() != "no" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// When even the reopen fails, the next write tries again. Only Close ends it.
+func TestReopensAfterAFailedReopen(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "daemon.log")
+	w, err := Open(p, 5, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.appendOnFail = true
+	w.rename = func(string, string) error { return errors.New("in use") }
+	if _, err := w.Write([]byte("aaaa\n")); err != nil {
+		t.Fatal(err)
+	}
+	openFile := w.openFile
+	w.openFile = func(string, int) (*os.File, error) { return nil, errors.New("locked") }
+	if _, err := w.Write([]byte("lost\n")); err == nil {
+		t.Fatal("a write with no file open succeeded")
+	}
+	w.openFile = openFile
+	if _, err := w.Write([]byte("bbbb\n")); err != nil {
+		t.Fatalf("write after the file can be opened again: %v", err)
+	}
+	if got := read(t, p); got != "aaaa\nbbbb\n" {
+		t.Fatalf("current = %q", got)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("x")); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("write after Close: %v", err)
+	}
+}
+
+// A blocked rotation is tried again after the log grew by a tenth of its
+// limit, not on every line.
+func TestBlockedRotationIsNotTriedOnEveryWrite(t *testing.T) {
+	w, err := Open(filepath.Join(t.TempDir(), "daemon.log"), 100, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.appendOnFail = true
+	tries := 0
+	w.rename = func(string, string) error { tries++; return errors.New("in use") }
+	for range 50 + 10 { // 100 bytes fit; then 20 more
+		if _, err := w.Write([]byte("x\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// At 100 bytes, and again once 10 more were written.
+	if tries != 2 {
+		t.Fatalf("%d tries, want 2", tries)
 	}
 }

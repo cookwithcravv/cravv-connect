@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -52,6 +53,15 @@ func Open(path string) (*DB, error) {
 	}
 	if err := privfile.Protect(abs); err != nil {
 		return nil, fmt.Errorf("store: chmod db file: %w", err)
+	}
+	if runtime.GOOS == "windows" {
+		// SQLite's own files hold the same data. New ones inherit the private
+		// folder's access list; these may be from before it was private.
+		for _, p := range []string{abs + "-wal", abs + "-shm"} {
+			if err := privfile.Protect(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("store: protect db file: %w", err)
+			}
+		}
 	}
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(5000)")
