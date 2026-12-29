@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -55,6 +56,7 @@ type Session struct {
 	runToken        string // a managed run's token ("" for a chat)
 	wakeDir         string // where wake files are written ("" for none)
 	listenerProgram string // how the listener command names cravv-connect
+	goos            string // the system the agent runs on
 
 	mu       sync.Mutex
 	agent    string
@@ -76,10 +78,13 @@ type Session struct {
 // AgentSession returns the agent's own chat ID ("" if unknown).
 func (s *Session) AgentSession() string { return s.agentSession }
 
+// GOOS returns the system the agent runs on.
+func (s *Session) GOOS() string { return s.goos }
+
 // NewSession returns an unconnected session for projectDir.
 func NewSession(dial func(ctx context.Context) (Conn, error), projectDir string) *Session {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Session{dial: dial, projectDir: projectDir, agent: "agent", ctx: ctx, cancel: cancel}
+	return &Session{dial: dial, projectDir: projectDir, agent: "agent", goos: runtime.GOOS, ctx: ctx, cancel: cancel}
 }
 
 // SetAgent records the MCP client's name; it applies to the next
@@ -212,7 +217,7 @@ func (s *Session) reattachLocked(ctx context.Context) {
 	if !s.pending || s.reattach == "" {
 		return
 	}
-	err := s.conn.Call(ctx, ipc.MethodSessionReattach, ipc.SessionReattachParams{ReattachToken: s.reattach, AgentSession: s.agentSession}, nil)
+	err := s.conn.Call(ctx, ipc.MethodSessionReattach, ipc.SessionReattachParams{ReattachToken: s.reattach, AgentSession: s.agentSession, NoListener: s.NoListener()}, nil)
 	switch {
 	case err == nil:
 		s.pending = false

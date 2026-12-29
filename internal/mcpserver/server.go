@@ -26,6 +26,9 @@ type Options struct {
 	// ListenerProgram names cravv-connect in the listener command
 	// (default "cravv-connect").
 	ListenerProgram string
+	// GOOS is the system the agent runs on ("" is this one): Windows gets
+	// its own listener command and texts.
+	GOOS string
 	// RunToken is set when a managed run started this server (the daemon
 	// put it in CRAVV_RUN_TOKEN): the connection binds to the run's
 	// session with it, and only RunTools are offered.
@@ -44,7 +47,10 @@ func New(opts Options) (*mcp.Server, *Session) {
 	sess := NewSession(opts.Dial, opts.ProjectDir)
 	sess.agentSession, sess.wakeDir, sess.listenerProgram = opts.AgentSession, opts.WakeDir, opts.ListenerProgram
 	sess.runToken = opts.RunToken
-	instructions, tools := present.Instructions, Tools()
+	if opts.GOOS != "" {
+		sess.goos = opts.GOOS
+	}
+	instructions, tools := present.ForOS(present.Instructions, sess.goos), Tools()
 	if opts.RunToken != "" {
 		instructions, tools = RunInstructions, RunTools()
 	}

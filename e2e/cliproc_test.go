@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,10 +32,6 @@ func cliProcessMain() {
 // result channel. A process still running when the test ends is killed.
 func (n *Node) ProcessCLI(args ...string) <-chan CLIRun {
 	n.t.Helper()
-	// The command line finds the daemon at $CRAVV_HOME/daemon.sock.
-	if err := os.Symlink(n.Paths.Socket, filepath.Join(n.Dir, "daemon.sock")); err != nil && !errors.Is(err, os.ErrExist) {
-		n.t.Fatal(err)
-	}
 	self, err := os.Executable()
 	if err != nil {
 		n.t.Fatal(err)
@@ -81,9 +76,16 @@ func (n *Node) ProcessCLI(args ...string) <-chan CLIRun {
 // process, the way Claude Code runs it.
 func (n *Node) ListenerProcess(t *testing.T, listener string) <-chan CLIRun {
 	t.Helper()
-	file, ok := strings.CutPrefix(listener, "cravv-connect listen --wake-file ")
+	return n.ProcessCLI("listen", "--wake-file", wakeFile(t, listener))
+}
+
+// wakeFile returns the file a listener command names, as the shell that runs
+// the command reads it: Windows paths come quoted.
+func wakeFile(t *testing.T, listener string) string {
+	t.Helper()
+	_, file, ok := strings.Cut(listener, " listen --wake-file ")
 	if !ok {
 		t.Fatalf("listener command %q", listener)
 	}
-	return n.ProcessCLI("listen", "--wake-file", file)
+	return strings.Trim(file, `'"`)
 }

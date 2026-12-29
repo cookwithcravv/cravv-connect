@@ -19,7 +19,8 @@ const (
 	GateNone Gate = 0
 	// GateSession requires session.register on this connection.
 	GateSession Gate = 1 << 0
-	// GateUnlock requires a successful auth.unlock within UnlockTTL.
+	// GateUnlock requires a successful auth.unlock within UnlockTTL, or a
+	// one-shot approval of the request (grant.go).
 	GateUnlock Gate = 1 << 1
 	// GateAllowWhenKilled lets the method run while the kill switch is on.
 	GateAllowWhenKilled Gate = 1 << 2
@@ -33,12 +34,21 @@ const (
 func Typed[P any](fn func(ctx context.Context, cs *ConnState, p P) (any, error)) Handler {
 	return func(ctx context.Context, cs *ConnState, raw json.RawMessage) (any, error) {
 		var p P
-		trimmed := bytes.TrimSpace(raw)
-		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-			if err := json.Unmarshal(trimmed, &p); err != nil {
-				return nil, fmt.Errorf("%w: invalid params: %v", ErrBadRequest, err)
-			}
+		if err := decodeParams(raw, &p); err != nil {
+			return nil, err
 		}
 		return fn(ctx, cs, p)
 	}
+}
+
+// decodeParams decodes raw into the params value p points to. Grants use it
+// too, so what is approved is decoded exactly like what is run.
+func decodeParams(raw json.RawMessage, p any) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := json.Unmarshal(trimmed, p); err != nil {
+			return fmt.Errorf("%w: invalid params: %v", ErrBadRequest, err)
+		}
+	}
+	return nil
 }

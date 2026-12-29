@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -61,7 +63,27 @@ type fakeDaemon struct {
 	calls []recorded
 	sock  string
 	home  string
+
+	goos    string // Env.GOOS
+	console *fakeConsole
+	locked  bool // auth.unlock takes no password
 }
+
+// fakeConsole is the person's console: what was written to it stays.
+type fakeConsole struct {
+	bytes.Buffer
+	closed bool
+	broken error // what writing gives
+}
+
+func (c *fakeConsole) Write(p []byte) (int, error) {
+	if c.broken != nil {
+		return 0, c.broken
+	}
+	return c.Buffer.Write(p)
+}
+
+func (c *fakeConsole) Close() error { c.closed = true; return nil }
 
 func newFakeDaemon(t *testing.T) *fakeDaemon {
 	t.Helper()
@@ -70,10 +92,13 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	fd := &fakeDaemon{t: t, srv: ipc.NewServer(ipc.Options{}), sock: filepath.Join(dir, "d.sock"), home: dir}
+	fd := &fakeDaemon{t: t, srv: ipc.NewServer(ipc.Options{}), goos: "linux", sock: config.SocketPath(dir), home: dir}
 	fd.handle(ipc.MethodAuthUnlock, ipc.GateAllowWhenKilled, func(cs *ipc.ConnState, p json.RawMessage) (any, error) {
 		var up ipc.UnlockParams
 		json.Unmarshal(p, &up)
+		if fd.locked {
+			return nil, core.ErrLocked
+		}
 		if up.Password != "pw" {
 			return nil, core.ErrBadPassword
 		}
@@ -135,6 +160,10 @@ func (fd *fakeDaemon) params(method string) string {
 	return ""
 }
 
+// inThisProcess hides ipc.Client.ServerPID: the fake daemon runs inside the
+// test itself, whose end `daemon stop` would wait for on Windows.
+type inThisProcess struct{ Caller }
+
 type run struct {
 	code   int
 	stdout string
@@ -145,18 +174,27 @@ type run struct {
 func (fd *fakeDaemon) env(p *fakePrompter, stdin string) (*Env, *bytes.Buffer, *bytes.Buffer) {
 	var out, errb bytes.Buffer
 	env := &Env{
-		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, Prompt: p,
+		Stdin: strings.NewReader(stdin), Stdout: &out, Stderr: &errb, Prompt: p, GOOS: fd.goos,
 		Paths: func() (config.Paths, error) {
 			return config.Paths{Home: fd.home, Config: filepath.Join(fd.home, "config.toml"), DB: filepath.Join(fd.home, "store.db"),
 				Socket: fd.sock, Log: filepath.Join(fd.home, "daemon.log")}, nil
 		},
-		Getwd:    func() (string, error) { return "/work/glow-v2", nil },
+		Getwd:    func() (string, error) { return abs("/work/glow-v2"), nil },
 		Hostname: func() (string, error) { return "Alice's MacBook", nil },
 		OpenSettings: func(string) (store.SettingsStore, func() error, error) {
 			return nil, nil, errors.New("not used")
 		},
 	}
-	env.Dial = func(ctx context.Context) (Caller, error) { return ipc.DialContext(ctx, fd.sock) }
+	env.Dial = func(ctx context.Context) (Caller, error) {
+		c, err := ipc.DialContext(ctx, fd.sock)
+		if err != nil {
+			return nil, err
+		}
+		return inThisProcess{c}, nil
+	}
+	if fd.console != nil {
+		env.Console = func() (io.WriteCloser, error) { return fd.console, nil }
+	}
 	return env, &out, &errb
 }
 
@@ -172,3 +210,15 @@ func (fd *fakeDaemon) runStdin(p *fakePrompter, stdin string, args ...string) ru
 	code := Main(args, env)
 	return run{code: code, stdout: out.String(), stderr: errb.String(), prompt: p}
 }
+
+// abs makes the Unix-style path p absolute on this system: C:\work\proj for
+// /work/proj on Windows.
+func abs(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
+}
+
+// absJSON is abs(p) as it appears inside a JSON string.
+func absJSON(p string) string { return strings.ReplaceAll(abs(p), `\`, `\\`) }

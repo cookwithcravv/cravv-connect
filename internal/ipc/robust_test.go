@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -18,7 +17,7 @@ func TestResponsesAreNotHTMLEscaped(t *testing.T) {
 		return map[string]string{"s": "<&>"}, nil
 	}, GateNone)
 	sock := startServer(t, s)
-	conn, err := net.Dial("unix", sock)
+	conn, err := dial(context.Background(), sock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +141,7 @@ func TestInflightCapReturnsBusy(t *testing.T) {
 
 func TestTooLongRequestGetsErrorBeforeClose(t *testing.T) {
 	sock := startServer(t, NewServer(Options{}))
-	conn, err := net.Dial("unix", sock)
+	conn, err := dial(context.Background(), sock)
 	if err != nil {
 		t.Fatal(err)
 	}

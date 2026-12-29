@@ -126,6 +126,7 @@ exact limits behind each claim. Protocol details are in
 ## What we do not defend against
 
 These are the honest limits. Read them before you rely on it.
+[Windows](#windows) has a few of its own.
 
 - **Prompt injection through free text.** A message can still try to talk an
   agent into doing something within that agent's own permissions. Mitigations:
@@ -260,7 +261,8 @@ silent for that chat (the listener keeps working).
 terminal, or into the local web UI that `cravv-connect ui` opened.** No
 agent, chat or message will ever legitimately ask you for it.
 
-How it works:
+How it works on macOS and Linux (on Windows, Windows Hello comes first and
+the password check differs: see [Windows](#windows)):
 
 - The CLI reads the password from `/dev/tty` with echo off, never from stdin
   or an argument, so a process without a terminal (such as an agent running a
@@ -366,6 +368,8 @@ confirmation code:
   does not reset them.
 - On Linux there is no desktop notifier (`notify-send` only takes the text
   as arguments), so there is no code path: the password path is the only way.
+- On Windows there are no codes either: a Windows Hello prompt takes their
+  place (see [Windows](#windows)).
 
 Residual risk: macOS keeps delivered notifications in its notification
 database under your Library folder. A process with Full Disk Access can read
@@ -374,6 +378,31 @@ shell command the agent runs inherits it and could read the code and approve
 on its own, within the chat tier (never `tasks-auto`). Do not give Full Disk
 Access to the terminal or IDE your agents run in, or decide with the password
 instead.
+
+### Approving with Windows Hello
+
+On Windows there are no codes: programs of the same user can read the text of
+notifications. `review_pending`, the CLI and the web UI ask with a Windows
+Hello prompt that the daemon shows itself.
+
+- **Read the prompt to its end.** It starts with our own words: what is asked,
+  the machine and its short ID, the link and level, the session, and the names
+  of files. What the other side wrote comes last, after "up to the end of this
+  prompt:". Everything behind these words is theirs, also when it looks like
+  a sentence or a number of ours. A line break in it shows as ⏎.
+- **The number** in the terminal or on the page must be the one at the start of
+  the prompt. A prompt that a chat asked for has none. If you did not ask for a
+  prompt, or are told that another one is open, cancel it: it is not yours.
+- **A prompt shows a text exactly or not at all.** A task longer than 280
+  characters, or with something in it that a person could not see or could
+  misread, cannot be approved with Windows Hello. Read it in full in
+  `cravv-connect approvals` or on the web UI's Approvals page; approving it
+  there needs your Windows password. **If you sign in with a PIN only and do
+  not know that password, you cannot approve such a task on this PC yet**,
+  unless your agent shows the form of `review_pending`, as Claude Code does in
+  a terminal. You can deny it, and ask the sender for a shorter one.
+- **What is applied is what was shown.** If the item changed or the kill switch
+  was used while the prompt was open, nothing is accepted.
 
 ## The web UI
 
@@ -665,6 +694,162 @@ from the audit log. It rotates at 10 MiB and keeps 3 old files
 (`daemon.log.1` to `.3`), so it cannot fill the disk; `daemon-stderr.log`
 only catches crash output.
 
+## Windows
+
+The model, the tiers and what a link allows are the same on Windows. This
+section says what works differently there, and what that does not protect.
+Windows support is new. Automated tests cannot approve a Windows Hello prompt,
+see a notification or sign in to Windows, so a person checks those by hand for
+each release, with `docs/windows-checklist.md`.
+
+### Approving with Windows Hello
+
+What needs the password elsewhere is approved with Windows Hello (face,
+fingerprint or PIN), or with the Windows password as the backup.
+
+- **The daemon asks Windows itself.** The CLI, the web UI and the MCP server
+  never report a result, so a local program cannot claim a Windows Hello
+  approval.
+- **The prompt says what you approve**, built by the daemon from the request:
+  the machine and part of its ID, the session, the level or the folder. File
+  names stand among these words, and only when they are plain names; otherwise
+  the prompt gives just the number of files. What somebody else wrote (a task,
+  a purpose, a note) comes last, after "up to the end of this prompt:", without
+  quotes: everything from there to the end is theirs.
+- **The number shows which request is yours.** For a request from the CLI or
+  the web UI, the daemon makes a random 4-digit number. The terminal or page
+  shows it, and the prompt starts with it. Cancel a prompt whose number is not
+  on your screen.
+- **One approval is for one call**, with exactly the parameters shown, on one
+  connection. It is used once, within a minute, and does not open the 10-minute
+  window a password opens. If what the prompt described has changed by then (a
+  machine was renamed, a folder leads elsewhere), or the kill switch was turned
+  on, the call is refused.
+- **Pairing takes two approvals**: one to start, one to finish that names the
+  other machine. Tasks waiting for approval take one to see the list, then one
+  for each task you accept.
+- **Text that is too long is refused, not cut**: a task or note over 280
+  characters, a prompt over 600 characters in all, or text with characters you
+  could not see. You decide those with the password, in the web UI or the CLI,
+  where you can read all of the text. These limits are ours. How much of a long
+  prompt Windows really shows is checked by hand.
+- **Attached files may be left out.** When the names of a task's files do not
+  fit or cannot be shown, the prompt says how many files there are and that
+  they are not shown. The web UI's Approvals page and `cravv-connect approvals`
+  do not list a task's files either. `cravv-connect files` lists the files that
+  came from each machine, but not which task they belong to. If that is not
+  enough, deny the task and ask the sender.
+- **Prompts are limited**, so nobody can wear you down: one at a time, open for
+  at most 2 minutes. After 3 in a row that you did not approve, there are
+  none for 15 minutes; the password still works. Prompts that chats ask for are
+  counted on their own: too many of them, or of requests that a paired machine
+  takes back while you are asked, only stop prompts for chats. `cravv-connect`
+  in a terminal and the web UI can still ask you. The counts survive a restart
+  of the daemon, and every prompt's outcome is in the audit log.
+  While a prompt from a chat is open, the terminal and the web UI cannot show
+  theirs. Cancel it, wait a few seconds and try again. If one machine keeps
+  causing prompts, pause it.
+
+### Approving from a chat
+
+The form in the chat works as described under [Chat
+decisions](#chat-decisions-and-confirmation-codes), with the same limit: the
+daemon trusts the chat program to have shown it to a person.
+
+There are no 4-digit confirmation codes on Windows. Windows keeps the text of
+notifications in a database that every program of the same user can read, so an
+agent could read the code. Where the form cannot be shown, the daemon shows a
+Windows Hello prompt that describes the request instead. It accepts that one
+request, at most at `tasks-ask`: never `tasks-auto`, never a raised level.
+Cancelling leaves the request waiting.
+
+**These prompts have no number to compare**, because the agent controls what
+the chat shows. Read the text, and cancel what you did not expect.
+
+Notifications only say that something is waiting and which machine it is from,
+by your own name for it.
+
+### The Windows password
+
+- The daemon checks it by signing in with it on your own account
+  (`LogonUserW`), and accepts it only if the account that signed in is the one
+  the daemon runs as. A fallback to Guest does not count, and an empty password
+  is refused.
+- After **2 wrong passwords in a row**, no password is checked for **30
+  minutes** (elsewhere it is 5 and 15), and a restart of the daemon does not
+  reset that. Windows counts each wrong one as a failed sign-in, and some
+  company policies lock an account after 3. A stricter policy, or failed
+  sign-ins elsewhere, **can still lock your account**.
+- There is no check with a random password at the start, because that would be
+  a failed sign-in too. The account comparison above covers what it is for.
+- Windows may not accept the password of some account types this way. Then only
+  Windows Hello works. With neither, nothing that needs approval can be done;
+  there is no weaker third way.
+
+### The local connection, files and keys
+
+- **Local connection.** A named pipe takes the place of `daemon.sock`. Its
+  access list names only your user, and Windows refuses connections from other
+  machines. The daemon checks that the client runs as the same user. The client
+  checks who owns the pipe before it sends anything, so another user cannot
+  pose as the daemon and collect your password. If the check is not possible,
+  the connection is refused.
+- **Private files.** Where this page says mode `0600` or `0700`, Windows gets
+  an access list with only your user and SYSTEM, and nothing inherited from the
+  folder above. A disk without access lists (FAT, exFAT) is refused for the
+  state folder. An administrator can still take over any file.
+- **Identity key.** It is in `store.db`, encrypted by Windows for your user
+  (DPAPI). That protects the key in a copied disk or backup, not against
+  programs running as you. **Only this key is encrypted:** messages, tasks,
+  prekeys and received files are stored as they are, as on the other systems.
+- **After a password reset** (an administrator or a recovery tool set a new
+  password for a local account; changing it yourself is not one), Windows may
+  no longer be able to decrypt the key. The daemon then does not start and says
+  that the stored identity cannot be read. The way out is to rename the
+  `.cravv-connect` folder, set the PC up again and pair again with every
+  machine; on each of them, unpair the old entry.
+- **Sending files.** The rules under [What agents can and cannot
+  do](#what-agents-can-and-cannot-do) apply to the path Windows itself reports,
+  so letter case, short names such as `ENV~1`, links and junctions do not get
+  around them. Network paths, mapped network drives, alternate data streams and
+  device names are refused.
+- **Received names** that Windows treats specially (`CON`, `nul.txt`, a dot at
+  the end) are changed before saving.
+
+### Starting at sign-in
+
+The daemon starts through your own `Run` registry entry, in your desktop
+session, because Windows Hello cannot be shown from anywhere else. Any program
+running as you can change that entry or turn it off. Windows does not start the
+daemon again after a crash: nothing arrives or leaves until you run
+`cravv-connect daemon start` or sign in again.
+
+### Honest limits on Windows
+
+- **Other programs running as the same Windows user are not kept out.**
+  Everything said about [other processes running as the same OS
+  user](#what-we-do-not-defend-against) applies here too. They can use every
+  action that needs no approval, answer a chat's own decisions at the chat
+  tier, and read and change the store. They can also have Windows decrypt the
+  identity key, and replace the cravv-connect programs, which are in a folder
+  your user can write to.
+- **The prompt protects only what asks for Windows Hello or the password**, and
+  only if you read it. Any program running as you can make one appear, so
+  cancel what you did not start. Face recognition may approve a prompt before
+  you have read it. If that worries you, use a PIN or fingerprint for Windows
+  Hello instead.
+- **A link that points to a network location.** When a chat sends a file
+  through a link (symlink) inside its project that leads to a network path,
+  Windows contacts that server before cravv-connect refuses the file. The
+  server can then see your PC's address, and Windows may try to sign in to it
+  as you. A network path given directly is refused without any contact.
+- **Hidden folders.** Only names that start with a dot count as hidden. A
+  folder that is hidden with the Windows attribute, such as `AppData`, is not
+  refused if it is inside the project.
+- **Managed sessions** cannot be hosted on Windows yet; offers are refused.
+- **The programs are not code-signed**, so Windows cannot tell you who made
+  them. See [Verifying a release](#verifying-a-release).
+
 ## What the relay sees
 
 The relay operator (or anyone who compromises it) can see:
@@ -705,8 +890,8 @@ you do not want them.
 
 ## Verifying a release
 
-Each release on GitHub has a `SHA256SUMS` file, and `scripts/install.sh`
-refuses an archive that does not match it. Each archive also has a signed
+Each release on GitHub has a `SHA256SUMS` file, and `scripts/install.sh` and
+`scripts/install.ps1` refuse an archive that does not match it. Each archive also has a signed
 build provenance attestation from the release workflow, which you can check
 with `gh attestation verify <archive> --repo cookwithcravv/cravv-connect`.
 The install script itself is fetched from the `main` branch over HTTPS and
@@ -714,6 +899,11 @@ is not signed: if you do not want to trust that, download the archive and
 `SHA256SUMS` from the release page, verify them yourself, or build from
 source. Release binaries are built with the Go toolchain pinned in `go.mod`,
 and CI runs `govulncheck` on every change.
+
+The Windows programs are not code-signed. Microsoft Defender or a company
+policy may warn about them or block them, and Windows shows no publisher. The
+attestation covers the `.zip`; the README shows how to
+[compare the installed programs with it](../README.md#check-a-windows-release).
 
 ## Reporting a vulnerability
 

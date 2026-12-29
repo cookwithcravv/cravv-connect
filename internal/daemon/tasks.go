@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/audit"
@@ -227,7 +228,7 @@ func (s *TaskService) handleCreate(ctx context.Context, peer store.Peer, l store
 	case core.TaskAwaitingApproval:
 		s.sendUpdate(ctx, t, core.TaskUpdateBody{TaskID: t.ID, State: core.TaskAwaitingApproval})
 		if s.d.Desktop != nil {
-			s.d.Desktop.Notify("cravv-connect", fmt.Sprintf("cravv-connect: 1 task awaiting approval from %s", peer.Alias))
+			s.d.Desktop.Notify(waitingNotice(runtime.GOOS, "Task awaiting approval", "1 task awaiting approval from "+peer.Alias))
 		}
 		return Retryable(s.tellHeld(ctx, t, l, env.ID))
 	default:
@@ -714,10 +715,37 @@ func (s *TaskService) PendingApprovals(ctx context.Context) (int, error) {
 	return len(ts), err
 }
 
+// Held returns the task Decide would decide on, and its link. It fails when
+// there is nothing to decide, or when it is to be approved and cannot be.
+func (s *TaskService) Held(ctx context.Context, id string, approve bool) (store.Task, store.Link, error) {
+	t, err := s.heldTask(ctx, id)
+	if err != nil {
+		return t, store.Link{}, err
+	}
+	if t.Direction != store.TaskInbound || t.State != core.TaskAwaitingApproval {
+		return t, store.Link{}, fmt.Errorf("task %s is not waiting for a decision: %w", id, core.ErrBadTransition)
+	}
+	if approve {
+		if err := s.checkLinkForApproval(ctx, t); err != nil {
+			return t, store.Link{}, err
+		}
+	}
+	l, err := s.d.Lookup.GetLink(ctx, t.Peer, t.LinkID)
+	if err != nil {
+		return t, l, fmt.Errorf("task %s: %w", id, core.ErrLinkClosed)
+	}
+	return t, l, nil
+}
+
 // Decide approves (queued, delivered to the session) or denies (rejected) a
 // held task. Approving is a human decision: it needs AuthChat (Phase 2) or
 // AuthPassword (the CLI), otherwise core.ErrAuthRequired. Denying needs none.
 func (s *TaskService) Decide(ctx context.Context, id string, approve bool, auth Authority) error {
+	return s.decide(ctx, id, DecisionAnswer{Accept: approve}, auth)
+}
+
+func (s *TaskService) decide(ctx context.Context, id string, ans DecisionAnswer, auth Authority) error {
+	approve := ans.Accept
 	if approve && auth < AuthChat {
 		return core.ErrAuthRequired
 	}
@@ -733,8 +761,19 @@ func (s *TaskService) Decide(ctx context.Context, id string, approve bool, auth 
 			return err
 		}
 	}
+	var link store.Link
+	if ans.Check != nil {
+		if link, err = s.d.Lookup.GetLink(ctx, cur.Peer, cur.LinkID); err != nil {
+			return fmt.Errorf("task %s: %w", id, core.ErrLinkClosed)
+		}
+	}
 	now := s.d.Clock.Now()
 	t, err := s.d.Tasks.Transition(ctx, cur.Peer, id, []core.TaskState{core.TaskAwaitingApproval}, func(t *store.Task) error {
+		if ans.Check != nil {
+			if err := ans.Check(DecisionRequest{Link: link, Task: t}); err != nil {
+				return err
+			}
+		}
 		if approve {
 			t.State = core.TaskQueued
 			t.ExpiresAt = now.Add(core.UnclaimedExpiry)
@@ -779,7 +818,7 @@ func (s *TaskService) DecideVia(ctx context.Context, d Decider, id string) (stor
 	if err != nil {
 		return t, err
 	}
-	if err := s.Decide(ctx, id, ans.Accept, AuthChat); err != nil {
+	if err := s.decide(ctx, id, ans, AuthChat); err != nil {
 		return t, err
 	}
 	return s.d.Tasks.GetTask(ctx, t.Peer, id)

@@ -17,17 +17,19 @@ func init() {
 }
 
 func newApprovalsCmd(env *Env) *cobra.Command {
+	once := asksPerson(env)
+	if env.goos() != "windows" { // a password lasts for the whole list, Windows Hello for one task
+		once += " once"
+	}
 	return &cobra.Command{
 		Use:   "approvals",
-		Short: "Review tasks waiting for your approval (asks for your password once)",
+		Short: "Review tasks waiting for your approval (" + once + ")",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
 			return withConn(ctx, env, func(c Caller) error {
 				var r ipc.ApprovalsListResult
-				if err := withUnlock(ctx, env, c, func() error {
-					return c.Call(ctx, ipc.MethodApprovalsList, nil, &r)
-				}); err != nil {
+				if err := gated(ctx, env, c, ipc.MethodApprovalsList, nil, &r); err != nil {
 					return err
 				}
 				if len(r.Tasks) == 0 {
@@ -73,9 +75,7 @@ func reviewOne(ctx context.Context, env *Env, c Caller, n, total int, t ipc.Appr
 }
 
 func decide(ctx context.Context, env *Env, c Caller, id string, approve bool) error {
-	if err := withUnlock(ctx, env, c, func() error {
-		return c.Call(ctx, ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: id, Approve: approve}, nil)
-	}); err != nil {
+	if err := gated(ctx, env, c, ipc.MethodApprovalsDecide, ipc.ApprovalsDecideParams{TaskID: id, Approve: approve}, nil); err != nil {
 		return err
 	}
 	if approve {
@@ -89,7 +89,7 @@ func decide(ctx context.Context, env *Env, c Caller, id string, approve bool) er
 func newDecideCmd(env *Env, verb string, approve bool) *cobra.Command {
 	return &cobra.Command{
 		Use:   verb + " <task-id>",
-		Short: strings.ToUpper(verb[:1]) + verb[1:] + " one pending task (asks for your password)",
+		Short: strings.ToUpper(verb[:1]) + verb[1:] + " one pending task (" + asksPerson(env) + ")",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return withConn(cmd.Context(), env, func(c Caller) error {

@@ -38,7 +38,7 @@ func peerUID(c net.Conn) (int, error) {
 func peerPID(c net.Conn) (int, error) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {
-		return -1, errNotUnix
+		return -1, errNoPeerProcess
 	}
 	raw, err := uc.SyscallConn()
 	if err != nil {

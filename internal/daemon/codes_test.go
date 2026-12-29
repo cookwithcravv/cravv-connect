@@ -252,3 +252,25 @@ func TestConfirmCodeNeedsADesktop(t *testing.T) {
 		t.Fatal("DesktopAvailable")
 	}
 }
+
+// quietDesktop shows notifications but must not carry codes, like the
+// Windows notifier.
+type quietDesktop struct{ d2Desktop }
+
+func (*quietDesktop) CarriesCodes() bool { return false }
+
+// Windows keeps notification text where any process of the user can read
+// it, so no code may ever be shown through such a notifier.
+func TestConfirmCodeNeverShownWhereItCouldBeRead(t *testing.T) {
+	desk := &quietDesktop{}
+	if DesktopAvailable(desk) {
+		t.Fatal("DesktopAvailable is true for a notifier that must not carry codes")
+	}
+	c := NewConfirmCodes(core.NewFakeClock(d2Epoch), desk)
+	if err := c.Show("s1", "link-1", "x"); !errors.Is(err, ErrNoDesktop) {
+		t.Fatalf("Show = %v, want ErrNoDesktop", err)
+	}
+	if n := len(desk.all()); n != 0 {
+		t.Fatalf("%d notifications were shown", n)
+	}
+}

@@ -1,4 +1,4 @@
-{{define "content"}}{{$csrf := .CSRF}}{{with .Data}}{{$d := .}}
+{{define "content"}}{{$csrf := .CSRF}}{{$hello := .Hello}}{{with .Data}}{{$d := .}}
 <section>
 <h2>Shared sessions on this machine</h2>
 {{if .Local}}
@@ -37,7 +37,7 @@
 {{if .Peers}}<p>{{range .Peers}}<a href="/sessions?machine={{.Alias}}">Show sessions on {{.Alias}}</a> {{end}}</p>{{else}}<p class="muted">No paired devices. Pair one on the Devices page.</p>{{end}}
 {{if .Machine}}
 <h2>{{.Machine}}</h2>
-{{if .Remote}}
+{{if .Remote}}{{if $d.Open}}{{template "nohello" $}}{{end}}
 <div class="table-wrap"><table>
 <thead><tr><th>Session</th><th>State</th><th>Agent</th><th>Ask for a link</th></tr></thead>
 <tbody>
@@ -48,7 +48,7 @@
 <label>From <select name="session">{{range $d.Open}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
 <label>To do there <select name="permission">{{range $d.Permissions}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
 <input name="note" maxlength="280" placeholder="Note (optional)">
-{{template "password"}}
+{{template "password" $hello}}
 <button type="submit">Connect</button>
 </form>{{else}}<span class="muted">Share a session here first.</span>{{end}}</td>
 </tr>{{end}}

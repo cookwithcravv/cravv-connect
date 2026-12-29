@@ -8,6 +8,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/daemon"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/spf13/cobra"
 )
@@ -54,6 +55,10 @@ func listOffers(ctx context.Context, env *Env, machine string) error {
 			return err
 		}
 		if len(r.Offers) == 0 {
+			if err := offersHere(env); err != nil {
+				fmt.Fprintf(env.Stdout, "No offers: %v.\n", err)
+				return nil
+			}
 			fmt.Fprintln(env.Stdout, "No offers. Make one with: cravv-connect offers set <machine> <label> --folder <dir> --permission tasks-auto")
 			return nil
 		}
@@ -83,6 +88,9 @@ func newOffersSetCmd(env *Env) *cobra.Command {
 			"Modes: read-only (read and search), edit-in-folder (also edit files; no shell, no web), shell (also run commands as your user).",
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := offersHere(env); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			abs, err := absFolder(env, folder)
 			if err != nil {
@@ -106,7 +114,7 @@ func newOffersSetCmd(env *Env) *cobra.Command {
 			}
 			return withConn(ctx, env, func(c Caller) error {
 				var v ipc.OfferView
-				if err := withUnlock(ctx, env, c, func() error { return c.Call(ctx, ipc.MethodOffersSet, p, &v) }); err != nil {
+				if err := gated(ctx, env, c, ipc.MethodOffersSet, p, &v); err != nil {
 					return err
 				}
 				fmt.Fprintf(env.Stdout, "Offer %s to %s: %s (%s, %s).\n", terminalSafe(v.Label), terminalSafe(v.Machine),
@@ -133,6 +141,16 @@ func newOffersSetCmd(env *Env) *cobra.Command {
 	return cmd
 }
 
+// offersHere fails on Windows, which cannot host managed sessions yet. The
+// daemon refuses them too; this says so before the person is asked anything or
+// sent somewhere.
+func offersHere(env *Env) error {
+	if env.goos() == "windows" {
+		return daemon.ErrNoManagedSessions
+	}
+	return nil
+}
+
 // absFolder makes folder absolute against the working directory.
 func absFolder(env *Env, folder string) (string, error) {
 	if filepath.IsAbs(folder) {
@@ -151,10 +169,13 @@ func newOffersRemoveCmd(env *Env) *cobra.Command {
 		Short: "Remove an offer and close its managed sessions (asks for your password)",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := offersHere(env); err != nil {
+				return err
+			}
 			ctx := cmd.Context()
 			return withConn(ctx, env, func(c Caller) error {
 				p := ipc.OfferRemoveParams{Machine: args[0], Label: args[1]}
-				if err := withUnlock(ctx, env, c, func() error { return c.Call(ctx, ipc.MethodOffersRemove, p, nil) }); err != nil {
+				if err := gated(ctx, env, c, ipc.MethodOffersRemove, p, nil); err != nil {
 					return err
 				}
 				fmt.Fprintf(env.Stdout, "Removed offer %s to %s; its managed sessions closed.\n", terminalSafe(args[1]), terminalSafe(args[0]))

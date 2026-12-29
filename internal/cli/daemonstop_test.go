@@ -4,11 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -38,8 +34,6 @@ func TestDaemonStopUsesShutdownAndWaitsForSocket(t *testing.T) {
 		return nil, nil
 	})
 	stop = fd.startStoppable()
-	// A pid file naming this test process must never be signalled.
-	os.WriteFile(filepath.Join(fd.home, "daemon.pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 	r := fd.run(nil, "daemon", "stop")
 	if r.code != 0 || r.stdout != "Daemon stopped.\n" {
 		t.Fatalf("%d %q %q", r.code, r.stdout, r.stderr)
@@ -47,8 +41,72 @@ func TestDaemonStopUsesShutdownAndWaitsForSocket(t *testing.T) {
 	if got := strings.Join(fd.methods(), ","); got != "status,daemon.shutdown" {
 		t.Fatalf("calls %s", got)
 	}
-	if _, err := os.Stat(fd.sock); !os.IsNotExist(err) {
-		t.Fatalf("stop returned before the socket was gone: %v", err)
+	if ipc.Reachable(fd.sock) {
+		t.Fatal("stop returned while the daemon still answered")
+	}
+}
+
+// The daemon closes its socket and removes its pid file before its process
+// ends. On Windows stop waits for the process, whose files are locked until
+// then, and never signals it. The connection names it for certain; the pid file,
+// which may be left from another daemon, only stands in for that.
+func TestDaemonStopWaitsForALingeringProcess(t *testing.T) {
+	for _, from := range []string{"pid file", "connection", "connection and an old pid file"} {
+		t.Run(from, func(t *testing.T) { testStopWaitsForALingeringProcess(t, from != "connection", from != "pid file") })
+	}
+}
+
+// callerWithPID knows the daemon's process, as a pipe on Windows does.
+type callerWithPID struct {
+	Caller
+	pid int
+}
+
+func (c callerWithPID) ServerPID() (int, bool) { return c.pid, true }
+
+func testStopWaitsForALingeringProcess(t *testing.T, hasPIDFile, knowsPID bool) {
+	fd := newFakeDaemon(t)
+	fd.reply(ipc.MethodStatus, ipc.GateAllowWhenKilled, ipc.StatusResult{})
+	proc := idleProcess(t)
+	pidFile := proc.recordIn(t, fd)
+	if !hasPIDFile {
+		if err := os.Remove(pidFile); err != nil {
+			t.Fatal(err)
+		}
+	} else if knowsPID {
+		old := idleProcess(t)
+		old.recordIn(t, fd)
+		old.end()
+		<-old.exited
+	}
+	env, _, _ := fd.env(&fakePrompter{}, "")
+	dial := env.Dial
+	env.Dial = func(ctx context.Context) (Caller, error) {
+		c, err := dial(ctx)
+		if err != nil || !knowsPID {
+			return c, err
+		}
+		return callerWithPID{c, proc.cmd.Process.Pid}, nil
+	}
+	var stop func()
+	fd.handle(ipc.MethodDaemonShutdown, ipc.GateAllowWhenKilled, func(*ipc.ConnState, json.RawMessage) (any, error) {
+		time.AfterFunc(50*time.Millisecond, func() {
+			os.Remove(pidFile)
+			stop()
+			time.AfterFunc(300*time.Millisecond, proc.end)
+		})
+		return nil, nil
+	})
+	stop = fd.startStoppable()
+	if stopped, err := stopDaemonOn(context.Background(), env, "windows"); err != nil || !stopped {
+		t.Fatalf("stopped %v, %v", stopped, err)
+	}
+	if !processGone(proc.cmd.Process.Pid) {
+		t.Fatal("stop returned while the daemon's process still ran")
+	}
+	<-proc.exited
+	if code := proc.cmd.ProcessState.ExitCode(); code != 0 {
+		t.Fatalf("the process was ended from outside: %v", proc.cmd.ProcessState)
 	}
 }
 
@@ -66,44 +124,16 @@ func TestDaemonStopTimesOut(t *testing.T) {
 	}
 }
 
-func TestDaemonStopFallsBackToPIDWhenShutdownUnsupported(t *testing.T) {
-	fd := newFakeDaemon(t)
-	fd.reply(ipc.MethodStatus, ipc.GateAllowWhenKilled, ipc.StatusResult{})
-	fd.start() // an older daemon: no daemon.shutdown method
-	proc := exec.Command("sleep", "30")
-	if err := proc.Start(); err != nil {
-		t.Fatal(err)
-	}
-	exited := make(chan struct{})
-	go func() { proc.Wait(); close(exited) }()
-	t.Cleanup(func() { proc.Process.Kill() })
-	os.WriteFile(filepath.Join(fd.home, "daemon.pid"), []byte(strconv.Itoa(proc.Process.Pid)), 0o600)
-	r := fd.run(nil, "daemon", "stop")
-	if r.code != 0 || r.stdout != "Daemon stopped.\n" {
-		t.Fatalf("%d %q %q", r.code, r.stdout, r.stderr)
-	}
-	select {
-	case <-exited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("pid fallback did not signal the process")
-	}
-	if proc.ProcessState == nil || proc.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGTERM {
-		t.Fatalf("process state %v", proc.ProcessState)
-	}
-}
-
 func TestDaemonStopWithoutSocketSignalsNothing(t *testing.T) {
 	fd := newFakeDaemon(t)
-	proc := exec.Command("sleep", "30")
-	if err := proc.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { proc.Process.Kill(); proc.Wait() })
-	os.WriteFile(filepath.Join(fd.home, "daemon.pid"), []byte(strconv.Itoa(proc.Process.Pid)), 0o600)
+	proc := idleProcess(t)
+	proc.recordIn(t, fd)
 	if r := fd.run(nil, "daemon", "stop"); r.stdout != "Daemon is not running.\n" {
 		t.Fatalf("%q %q", r.stdout, r.stderr)
 	}
-	if err := proc.Process.Signal(syscall.Signal(0)); err != nil {
-		t.Fatalf("a process named only by the pid file was signalled: %v", err)
+	proc.end()
+	<-proc.exited
+	if code := proc.cmd.ProcessState.ExitCode(); code != 0 {
+		t.Fatalf("a process named only by the pid file was signalled: %v", proc.cmd.ProcessState)
 	}
 }

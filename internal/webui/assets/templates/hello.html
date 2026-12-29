@@ -1,0 +1,14 @@
+{{define "content"}}{{$csrf := .CSRF}}{{with .Data}}
+<section>
+<p>Approve in the Windows Hello prompt. It must show this number:</p>
+<p class="code">{{.Number}}</p>
+<p>If the prompt shows another number, cancel it: something else caused it.</p>
+<form method="post" action="{{.Action}}" data-autosubmit>
+<input type="hidden" name="csrf" value="{{$csrf}}">
+{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">
+{{end}}<input type="hidden" name="hello" value="{{.Token}}">
+<button type="submit">Continue</button>
+</form>
+<p class="muted">Waiting for your answer. Keep this page open.</p>
+</section>
+{{end}}{{end}}

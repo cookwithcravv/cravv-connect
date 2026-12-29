@@ -8,12 +8,12 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
-	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/logfile"
 	"github.com/spf13/cobra"
@@ -84,22 +84,23 @@ func newDaemonRunCmd(env *Env) *cobra.Command {
 
 // daemonUp reports whether the daemon answers on its socket.
 func daemonUp(ctx context.Context, env *Env) bool {
-	c, err := connect(ctx, env)
-	if err != nil {
-		return false
-	}
-	defer c.Close()
-	return c.Call(ctx, ipc.MethodStatus, nil, nil) == nil
+	ok, _ := daemonAnswers(ctx, env, nil)
+	return ok
 }
 
 func newDaemonStartCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
-		Use:   "start",
-		Short: "Start the daemon (through launchd or systemd when installed); restarts one of another version",
-		Args:  cobra.NoArgs,
+		Use: "start",
+		Short: onWindows("Start the daemon; restarts one of another version",
+			"Start the daemon (through launchd or systemd when installed); restarts one of another version"),
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
-			if daemonUp(ctx, env) {
+			up, err := daemonAnswers(ctx, env, nil)
+			if err != nil {
+				return err
+			}
+			if up {
 				restarted, err := restartOutdated(ctx, env)
 				if err != nil || restarted {
 					return err
@@ -125,8 +126,11 @@ func startDaemon(ctx context.Context, env *Env) error {
 	}
 	// The daemon refuses to run without a relay: say so now, not after
 	// waiting for a daemon that cannot come up.
-	if _, err := config.LoadReady(paths); err != nil {
+	if err := canStart(env, paths); err != nil {
 		return err
+	}
+	if _, err := daemonAnswers(ctx, env, nil); err != nil {
+		return err // one runs already
 	}
 	var exited <-chan struct{} // nil (never ready) for the login service
 	if env.Service != nil && env.Service.Installed() {
@@ -144,21 +148,39 @@ func startDaemon(ctx context.Context, env *Env) error {
 			return err
 		}
 	}
+	// done ends the wait: the daemon answers, or it never will. silent is set
+	// while one holds the connection and does not answer (only on Windows): it
+	// may still be starting, but if the wait ends like this, it is the reason.
+	var silent error
+	done := func() (bool, error) {
+		err := askStatus(ctx, env, nil)
+		silent = nil
+		if errors.Is(err, ipc.ErrNoAnswer) {
+			silent = err
+		}
+		return err == nil || unreachable(err) != nil, unreachable(err)
+	}
 	deadline := time.Now().Add(startWait)
 	for time.Now().Before(deadline) {
-		if daemonUp(ctx, env) {
-			return nil
+		if ok, err := done(); ok {
+			return err
 		}
 		select {
 		case <-exited:
-			if daemonUp(ctx, env) { // another daemon won the socket
-				return nil
+			if ok, err := done(); ok { // another daemon won the socket
+				return err
+			}
+			if silent != nil {
+				return silent
 			}
 			return fmt.Errorf("the daemon exited while starting; see %s%s", paths.Log, stderrTail(paths.StderrLog()))
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(100 * time.Millisecond):
 		}
+	}
+	if silent != nil {
+		return silent
 	}
 	return fmt.Errorf("daemon did not start within %s; see %s and %s%s", startWait, paths.Log, paths.StderrLog(),
 		stderrTail(paths.StderrLog()))
@@ -182,15 +204,37 @@ func stderrTail(path string) string {
 	return "\nLast lines of " + path + ":\n" + strings.Join(lines, "\n")
 }
 
-// daemonStatus returns the running daemon's status; ok is false when no
-// daemon answers.
-func daemonStatus(ctx context.Context, env *Env) (st ipc.StatusResult, ok bool) {
+// daemonAnswers asks the daemon for its status, stored in st unless that is
+// nil, and reports whether it answered. The only errors are those of
+// unreachable.
+func daemonAnswers(ctx context.Context, env *Env, st *ipc.StatusResult) (bool, error) {
+	err := askStatus(ctx, env, st)
+	return err == nil, unreachable(err)
+}
+
+// askStatus is daemonAnswers with the reason why the daemon did not answer.
+func askStatus(ctx context.Context, env *Env, st *ipc.StatusResult) error {
 	c, err := connect(ctx, env)
 	if err != nil {
-		return st, false
+		return err
 	}
 	defer c.Close()
-	return st, c.Call(ctx, ipc.MethodStatus, nil, &st) == nil
+	var result any
+	if st != nil {
+		result = st
+	}
+	return c.Call(ctx, ipc.MethodStatus, nil, result)
+}
+
+// unreachable returns err if it means that this process can neither talk to a
+// daemon nor start one: the daemon runs with other rights and refuses this
+// process, or another user's program holds its name. Neither may count as "not
+// running". Any other error gives nil. Both happen only on Windows.
+func unreachable(err error) error {
+	if errors.Is(err, ipc.ErrOtherRights) || errors.Is(err, ipc.ErrForeignPipe) {
+		return err
+	}
+	return nil
 }
 
 // orUnknown names a version for people: a daemon from before v2 reports none.
@@ -206,10 +250,19 @@ func orUnknown(v string) string {
 // daemon speak the same version. A daemon that reports no version (v1)
 // counts as another version. It reports whether it restarted one.
 func restartOutdated(ctx context.Context, env *Env) (bool, error) {
-	st, ok := daemonStatus(ctx, env)
+	var st ipc.StatusResult
+	ok, err := daemonAnswers(ctx, env, &st)
 	now := BuildVersion()
-	if !ok || st.Version == now {
-		return false, nil
+	if err != nil || !ok || st.Version == now {
+		return false, err
+	}
+	paths, err := env.Paths()
+	if err != nil {
+		return false, err
+	}
+	if err := canStart(env, paths); err != nil {
+		return false, fmt.Errorf("the daemon was left running (it runs %s, this is %s) because it could not be started again: %w",
+			orUnknown(st.Version), now, err)
 	}
 	if err := stopDaemon(ctx, env); err != nil {
 		return false, fmt.Errorf("restart the daemon (it runs %s, this is %s): %w", orUnknown(st.Version), now, err)
@@ -218,9 +271,11 @@ func restartOutdated(ctx context.Context, env *Env) (bool, error) {
 		return false, fmt.Errorf("restart the daemon (it ran %s, this is %s): %w", orUnknown(st.Version), now, err)
 	}
 	fmt.Fprintf(env.Stdout, "Restarted the daemon (was %s, now %s).\n", orUnknown(st.Version), now)
-	if again, ok := daemonStatus(ctx, env); ok && again.Version != now {
-		fmt.Fprintf(env.Stderr, "Warning: the daemon still reports version %s: its login service runs another binary. "+
-			"Run `cravv-connect daemon install` to point it at this one.\n", terminalSafe(orUnknown(again.Version)))
+	var again ipc.StatusResult
+	if ok, _ := daemonAnswers(ctx, env, &again); ok && again.Version != now {
+		fmt.Fprintf(env.Stderr, "Warning: the daemon still reports version %s: its %s runs another binary. "+
+			"Run `cravv-connect daemon install` to point it at this one.\n", terminalSafe(orUnknown(again.Version)),
+			onWindows("sign-in entry", "login service"))
 	}
 	return true, nil
 }
@@ -256,27 +311,47 @@ func stopDaemon(ctx context.Context, env *Env) error {
 
 // stopDaemonReport stops the daemon: through the login service when one is
 // installed, then over its socket if a daemon still answers there (one
-// started by hand). It reports whether anything was stopped.
+// started by hand). A Windows sign-in entry does not know whether the daemon
+// runs, so there only the connection counts. It reports whether anything was
+// stopped.
 func stopDaemonReport(ctx context.Context, env *Env) (bool, error) {
+	return stopDaemonOn(ctx, env, runtime.GOOS)
+}
+
+func stopDaemonOn(ctx context.Context, env *Env, goos string) (bool, error) {
 	paths, err := env.Paths()
 	if err != nil {
 		return false, err
 	}
-	if env.Service != nil && env.Service.Installed() {
+	// Read now: the daemon removes its pid file before its process ends.
+	pid, hasPID := readPID(paths.PIDFile())
+	if _, ok := signIn(env); !ok && env.Service != nil && env.Service.Installed() {
 		if err := env.Service.Stop(ctx); err != nil {
 			return false, err
 		}
 		if !daemonUp(ctx, env) {
 			// The socket is gone; wait for the process too, so a start right
 			// after never races the old daemon.
-			return true, waitGone(ctx, func() bool { return pidGone(paths.PIDFile()) })
+			return true, waitGone(ctx, func() bool {
+				pid, ok := readPID(paths.PIDFile())
+				return !ok || processGone(pid)
+			})
 		}
 	}
 	// Only a daemon that answers on the socket is stopped: a pid file
 	// alone may name an unrelated process that reused the pid.
 	c, err := connect(ctx, env)
+	if errors.Is(err, ipc.ErrNoAnswer) {
+		return false, err // it may be running
+	}
 	if err != nil {
-		return false, nil
+		return false, unreachable(err)
+	}
+	if s, ok := c.(serverPIDer); ok {
+		// Only on Windows. It is the process that answers, whatever the file says.
+		if p, ok := s.ServerPID(); ok {
+			pid, hasPID = p, true
+		}
 	}
 	err = c.Call(ctx, ipc.MethodStatus, nil, nil)
 	if err == nil {
@@ -289,8 +364,14 @@ func stopDaemonReport(ctx context.Context, env *Env) (bool, error) {
 	switch {
 	case err == nil || errors.Is(err, ipc.ErrClosed):
 		if err := waitGone(ctx, func() bool {
-			_, err := os.Stat(paths.Socket)
-			return errors.Is(err, os.ErrNotExist)
+			if goos != "windows" {
+				// Not the process: in a container that does not reap, a
+				// daemon that ended keeps its pid as a zombie.
+				_, err := os.Stat(paths.Socket)
+				return errors.Is(err, os.ErrNotExist)
+			}
+			// Windows locks the program's file until the process has ended.
+			return !ipc.Reachable(paths.Socket) && (!hasPID || processGone(pid))
 		}); err != nil {
 			return false, err
 		}
@@ -304,6 +385,10 @@ func stopDaemonReport(ctx context.Context, env *Env) (bool, error) {
 	}
 	return true, nil
 }
+
+// serverPIDer is a connection that knows the daemon's process (ipc.Client on
+// Windows).
+type serverPIDer interface{ ServerPID() (pid int, ok bool) }
 
 // waitGone polls gone until it reports true or stopWait passes.
 func waitGone(ctx context.Context, gone func() bool) error {
@@ -321,21 +406,18 @@ func waitGone(ctx context.Context, gone func() bool) error {
 	return nil
 }
 
-// pidGone reports whether the process named in pid file pf has exited (a
-// missing or unreadable file counts as gone).
-func pidGone(pf string) bool {
+// readPID returns the process named in pid file pf; ok is false when the
+// file is missing or unreadable.
+func readPID(pf string) (pid int, ok bool) {
 	b, err := os.ReadFile(pf)
 	if err != nil {
-		return true
+		return 0, false
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 0 {
-		return true
-	}
-	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	pid, err = strconv.Atoi(strings.TrimSpace(string(b)))
+	return pid, err == nil && pid > 0
 }
 
-// stopByPID sends SIGTERM to the pid in pf and waits for the process to exit.
+// stopByPID asks the process named in pf to exit and waits until it has.
 func stopByPID(ctx context.Context, pf string) error {
 	b, err := os.ReadFile(pf)
 	if err != nil {
@@ -345,13 +427,10 @@ func stopByPID(ctx context.Context, pf string) error {
 	if err != nil || pid <= 0 {
 		return fmt.Errorf("bad pid file %s", pf)
 	}
-	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
-		if errors.Is(err, syscall.ESRCH) {
-			return nil
-		}
+	if err := terminatePID(pid); err != nil {
 		return err
 	}
-	return waitGone(ctx, func() bool { return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) })
+	return waitGone(ctx, func() bool { return processGone(pid) })
 }
 
 func newDaemonStatusCmd(env *Env) *cobra.Command {
@@ -361,9 +440,23 @@ func newDaemonStatusCmd(env *Env) *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
+			warn := func() {
+				if s, ok := signIn(env); ok {
+					if err := s.Problem(); err != nil {
+						fmt.Fprintf(env.Stdout, "Warning: %s\n", terminalSafe(err.Error()))
+					}
+				}
+			}
 			c, err := connect(ctx, env)
 			if err != nil {
+				if errors.Is(err, ipc.ErrNoAnswer) {
+					return err // it may be running
+				}
+				if err := unreachable(err); err != nil {
+					return err
+				}
 				fmt.Fprintln(env.Stdout, "Daemon is not running.")
+				warn()
 				return nil
 			}
 			defer c.Close()
@@ -376,6 +469,7 @@ func newDaemonStatusCmd(env *Env) *cobra.Command {
 				relay = "connected"
 			}
 			fmt.Fprintf(env.Stdout, "Daemon is running (relay %s).\n", relay)
+			warn()
 			return nil
 		},
 	}

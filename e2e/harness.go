@@ -1,6 +1,7 @@
 // Package e2e runs whole cravv-connect machines against an in-process relay:
 // a real relayserver over HTTP, real daemons with SQLite stores in temp
-// directories, the real relay client, and the real IPC API on unix sockets.
+// directories, the real relay client, and the real IPC API on unix sockets
+// (named pipes on Windows).
 // Only the password verifier (auth.Fake), the desktop notifier and the
 // identity store (kept in the settings table instead of the keychain) differ
 // from production.
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +27,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/relayserver"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
@@ -198,6 +201,8 @@ type Node struct {
 	Daemon  *daemon.Daemon
 	Clock   core.Clock
 	Desktop *Desktop
+	Person  *helloPerson // answers Windows Hello prompts; nil when NodeOptions.Hello does
+	AgentOS string       // the system of newClaudeAgent's agents; testOS unless a test changes it
 
 	opts   daemon.Options
 	cancel context.CancelFunc
@@ -212,6 +217,44 @@ type NodeOptions struct {
 	Clock core.Clock
 	// Headless nodes cannot show desktop notifications.
 	Headless bool
+	// Hello answers Windows Hello prompts. Nil is Node.Person on Windows, and
+	// never available elsewhere.
+	Hello hello.Asker
+}
+
+// testOS is the system the tests expect. Where a human approves something in
+// the chat it decides between a code and Windows Hello.
+const testOS = runtime.GOOS
+
+// helloPerson answers Windows Hello prompts with answer (nil approves).
+type helloPerson struct {
+	mu     sync.Mutex
+	texts  []string
+	answer error
+}
+
+// Available and Ask implement hello.Asker.
+func (*helloPerson) Available() bool { return true }
+
+func (p *helloPerson) Ask(_ context.Context, text string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.texts = append(p.texts, text)
+	return p.answer
+}
+
+// Answers sets what the person does with the next prompts.
+func (p *helloPerson) Answers(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.answer = err
+}
+
+// Texts returns the prompts shown so far.
+func (p *helloPerson) Texts() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.texts...)
 }
 
 // Desktop records the node's desktop notifications, where the human reads
@@ -256,7 +299,7 @@ func (d *Desktop) Code() string {
 
 // NewNode builds a daemon configured for relay r (nil: none), stores the admin token the
 // way `cravv-connect init --relay-token` does, and serves the real IPC API on
-// a unix socket. Everything stops when the test ends.
+// its local connection. Everything stops when the test ends.
 func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 	t.Helper()
 	// Unix socket paths are limited to about 104 bytes, and t.TempDir() paths
@@ -280,7 +323,7 @@ func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 	}
 	paths := config.Paths{
 		Home: dir, Config: filepath.Join(dir, "config.toml"), DB: filepath.Join(dir, "store.db"),
-		Audit: filepath.Join(dir, "audit.log"), Socket: filepath.Join(dir, "d.sock"),
+		Audit: filepath.Join(dir, "audit.log"), Socket: config.SocketPath(dir),
 		Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 	}
 	cfg := config.Config{DeviceName: name}
@@ -291,6 +334,16 @@ func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 		t.Fatal(err)
 	}
 	desk := &Desktop{Headless: o.Headless}
+	var person *helloPerson
+	switch {
+	case o.Hello != nil:
+	case testOS == "windows":
+		// Until a test says otherwise, nobody approves anything.
+		person = &helloPerson{answer: hello.ErrCancelled}
+		o.Hello = person
+	default:
+		o.Hello = hello.Off{}
+	}
 	opts := daemon.Options{
 		Paths:    paths,
 		Config:   cfg,
@@ -298,6 +351,7 @@ func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 		Clock:    clock,
 		Verifier: auth.Fake{Password: Password},
 		Desktop:  desk,
+		Hello:    o.Hello,
 		Username: "tester",
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore {
 			return daemon.SettingsIdentityStore{Settings: s}
@@ -318,7 +372,7 @@ func NewNode(t *testing.T, r *Relay, name string, o NodeOptions) *Node {
 			t.Fatal(err)
 		}
 	}
-	n := &Node{t: t, Name: name, Dir: dir, Proj: proj, Paths: paths, Daemon: d, Clock: clock, Desktop: desk, opts: opts}
+	n := &Node{t: t, Name: name, Dir: dir, Proj: proj, Paths: paths, Daemon: d, Clock: clock, Desktop: desk, Person: person, AgentOS: testOS, opts: opts}
 	n.start()
 	return n
 }

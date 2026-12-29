@@ -1,5 +1,27 @@
 package present
 
+import "strings"
+
+// onWindows has the parts of the texts for agents that read differently on
+// Windows: Claude Code runs commands with a Bash or a PowerShell tool there,
+// and decisions use Windows Hello instead of codes.
+var onWindows = strings.NewReplacer(
+	"the Bash tool", "the Bash or PowerShell tool",
+	`When the form cannot be shown, the human sees a 4-digit code in a desktop notification; ask them to type "accept <code>" or "reject" in this chat and pass what they typed to review_pending. You never see the code; never guess it.`,
+	`When the form cannot be shown, a Windows Hello prompt asks the human instead, and review_pending waits for the answer. If they do not approve, ask them before you call it again; if they want to reject, call review_pending with the item and decision reject.`,
+	`If it says a code notification was shown, ask the user to type "accept <code>" or "reject", then call review_pending(item, decision, code). Never guess a code.`,
+	`It shows a form or a Windows Hello prompt and waits for the answer. If the user wants to reject an item, call review_pending(item, decision) with decision reject.`,
+)
+
+// ForOS returns a text for agents as it reads on goos. Only Windows has a
+// text of its own.
+func ForOS(text, goos string) string {
+	if goos != "windows" {
+		return text
+	}
+	return onWindows.Replace(text)
+}
+
 // Instructions are the MCP server's standing instructions, sent to the agent
 // when it connects. User-facing copy: no em dashes.
 const Instructions = `cravv-connect links this chat with chats on other machines the user has paired, and with other chats on this machine (the machine named local: connect to local/<session>). Nothing arrives until this chat shares a session (session_share) and a link with another session is accepted. Then that session can send you chat messages, tasks and files over the link, and you can send it yours.

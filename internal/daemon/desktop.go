@@ -2,20 +2,8 @@ package daemon
 
 import (
 	"os/exec"
-	"runtime"
 	"strings"
 )
-
-// NewDesktopNotifier returns an osascript notifier on macOS and a no-op
-// elsewhere. There is deliberately no Linux notifier: notify-send takes
-// the text as arguments, and a notification may carry a confirmation code
-// that must never appear on a command line (see osascriptNotifier).
-func NewDesktopNotifier() DesktopNotifier {
-	if runtime.GOOS == "darwin" {
-		return newOsascriptNotifier(func(cmd *exec.Cmd) error { return cmd.Run() })
-	}
-	return nopDesktop{}
-}
 
 type nopDesktop struct{}
 
@@ -61,4 +49,15 @@ func appleScriptString(s string) string {
 		return r
 	}, s)
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(s) + `"`
+}
+
+// waitingNotice is the title and text of a notification that something waits
+// for the person. kind and text are our own words and the person's name for the
+// machine: nothing a peer wrote, and no code. Windows shows our name above
+// every notification, so there it is not said again.
+func waitingNotice(goos, kind, text string) (title, body string) {
+	if goos == "windows" {
+		return kind, text
+	}
+	return "cravv-connect", "cravv-connect: " + text
 }

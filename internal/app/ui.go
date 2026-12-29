@@ -86,10 +86,14 @@ type webUI struct {
 	pipes    sync.WaitGroup
 }
 
-// newWebUI builds the UI for srv. It stops when ctx ends.
-func newWebUI(ctx context.Context, srv *ipc.Server, clock core.Clock, logger *slog.Logger) *webUI {
+// newWebUI builds the UI of d for srv. It stops when ctx ends.
+func newWebUI(ctx context.Context, d *daemon.Daemon, srv *ipc.Server, clock core.Clock, logger *slog.Logger) *webUI {
 	w := &webUI{srv: srv, ctx: ctx}
-	w.launcher = webui.NewLauncher(ctx, webui.Options{Clock: clock, Dial: w.dial, Logger: logger})
+	o := webui.Options{Clock: clock, Dial: w.dial, Logger: logger, Hello: d.Approvals().Available}
+	if err := d.Offers().Unavailable(); err != nil {
+		o.NoOffers = err.Error()
+	}
+	w.launcher = webui.NewLauncher(ctx, o)
 	return w
 }
 

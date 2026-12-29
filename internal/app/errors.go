@@ -1,8 +1,11 @@
 package app
 
 import (
+	"github.com/cookwithcravv/cravv-connect/internal/api"
+	"github.com/cookwithcravv/cravv-connect/internal/approve"
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 )
@@ -43,6 +46,7 @@ func init() {
 		{daemon.ErrNoDecision, ipc.KindNoDecision},
 		{daemon.ErrReviewRateLimited, ipc.KindRateLimited},
 		{store.ErrNameTaken, ipc.KindBadRequest},
+		{daemon.ErrAliasInUse, ipc.KindBadRequest},
 		{daemon.ErrDiscoveryTimeout, KindOffline},
 		{daemon.ErrOffline, KindOffline},
 		{daemon.ErrOfflineForPairing, KindOffline},
@@ -51,6 +55,17 @@ func init() {
 		{daemon.ErrPairingExpired, KindPairingExpired},
 		{daemon.ErrPairingInProgress, KindBusy},
 		{daemon.ErrPairingClosed, KindOffline},
+		{hello.ErrUnavailable, ipc.KindHelloUnavailable},
+		{hello.ErrCancelled, ipc.KindHelloCancelled},
+		{hello.ErrBusy, ipc.KindHelloBusy},
+		{approve.ErrBlocked, ipc.KindHelloBlocked},
+		{approve.ErrTooLong, ipc.KindHelloTooLong},
+		{approve.ErrNotExact, ipc.KindHelloTooLong},
+		{approve.ErrKilled, ipc.KindApprovalChanged},
+		{daemon.ErrKilledSince, ipc.KindApprovalChanged},
+		{api.ErrApprovalChanged, ipc.KindApprovalChanged},
+		{daemon.ErrFolderMoved, ipc.KindApprovalChanged},
+		{daemon.ErrItemChanged, ipc.KindApprovalChanged},
 		{auth.ErrUnavailable, KindAuthUnavailable},
 		{auth.ErrServiceNotAllowed, KindAuthUnavailable},
 		{auth.ErrAcceptsAnyPassword, KindAuthUnavailable},

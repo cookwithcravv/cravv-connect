@@ -17,6 +17,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 )
@@ -31,11 +32,11 @@ func uiDaemon(t *testing.T) (dir string, dial func() *ipc.Client) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	paths := config.Paths{
 		Home: dir, Config: filepath.Join(dir, "config.toml"), DB: filepath.Join(dir, "store.db"),
-		Audit: filepath.Join(dir, "audit.log"), Socket: filepath.Join(dir, "d.sock"),
+		Audit: filepath.Join(dir, "audit.log"), Socket: config.SocketPath(dir),
 		Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 	}
 	d, err := daemon.New(daemon.Options{
-		Paths: paths, Config: config.Config{DeviceName: "test-mac"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester",
+		Paths: paths, Config: config.Config{DeviceName: "test-mac"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester", Hello: hello.Off{},
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore { return daemon.SettingsIdentityStore{Settings: s} },
 	})
 	if err != nil {
@@ -102,11 +103,11 @@ func TestServeStopsTheWebUI(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	paths := config.Paths{
 		Home: dir, Config: filepath.Join(dir, "config.toml"), DB: filepath.Join(dir, "store.db"),
-		Audit: filepath.Join(dir, "audit.log"), Socket: filepath.Join(dir, "d.sock"),
+		Audit: filepath.Join(dir, "audit.log"), Socket: config.SocketPath(dir),
 		Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 	}
 	d, err := daemon.New(daemon.Options{
-		Paths: paths, Config: config.Config{DeviceName: "serve-ui"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester",
+		Paths: paths, Config: config.Config{DeviceName: "serve-ui"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester", Hello: hello.Off{},
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore { return daemon.SettingsIdentityStore{Settings: s} },
 	})
 	if err != nil {

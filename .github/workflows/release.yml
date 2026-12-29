@@ -1,7 +1,9 @@
 # Builds the release archives when a v* tag is pushed and publishes them with
-# SHA256SUMS on the GitHub release. cravv-connect needs cgo for PAM, so each
-# platform builds on a native runner; cravv-relay and cravv-conformance are
-# pure Go (CGO_ENABLED=0). scripts/install.sh downloads these archives.
+# SHA256SUMS on the GitHub release. On macOS and Linux cravv-connect needs cgo
+# for PAM, so each platform builds on a native runner; cravv-relay,
+# cravv-conformance and everything on Windows are pure Go (CGO_ENABLED=0).
+# scripts/install.sh (.tar.gz) and scripts/install.ps1 (.zip) download these
+# archives.
 name: release
 
 on:
@@ -15,22 +17,30 @@ jobs:
   build:
     name: build ${{ matrix.goos }}/${{ matrix.goarch }}
     strategy:
-      # Every platform reports its own result; publish still needs all four.
+      # Every platform reports its own result; publish still needs all six.
       fail-fast: false
       matrix:
         include:
-          - { runner: macos-14, goos: darwin, goarch: arm64 }
+          - { runner: macos-15, goos: darwin, goarch: arm64 }
           - { runner: macos-15-intel, goos: darwin, goarch: amd64 }
           # cravv-connect links glibc through cgo and needs the glibc it was
           # built with or newer: Ubuntu 22.04 keeps that at 2.35.
           - { runner: ubuntu-22.04, goos: linux, goarch: amd64 }
           - { runner: ubuntu-22.04-arm, goos: linux, goarch: arm64 }
+          - { runner: windows-2025, goos: windows, goarch: amd64 }
+          - { runner: windows-11-arm, goos: windows, goarch: arm64 }
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
     env:
       # github.com/msteinert/pam compiles with -std=c99, which hides the GNU
       # extension RTLD_NEXT on Ubuntu 22.04's glibc headers unless _GNU_SOURCE
       # is defined. The flag is harmless on macOS. "-O2 -g" is Go's default.
       CGO_CFLAGS: -O2 -g -D_GNU_SOURCE
+      # The oldest macOS cravv-connect runs on. Without it a cgo binary needs
+      # the macOS version of the runner. Other systems ignore it.
+      MACOSX_DEPLOYMENT_TARGET: ${{ matrix.goarch == 'arm64' && '14.0' || '15.0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,13 +48,34 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
+          # Go's build cache does not know MACOSX_DEPLOYMENT_TARGET, so a cache
+          # from another workflow could bring objects for a newer macOS.
+          cache: false
       - name: Install the PAM headers
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
       - name: Check the runner builds for its own platform
         run: test "$(go env GOOS)/$(go env GOARCH)" = "${{ matrix.goos }}/${{ matrix.goarch }}"
+      # Windows PowerShell looks through all modules for the first command that
+      # is not loaded, and saves what it found about 10 seconds later. The ARM
+      # image comes without that, and the processes our tests start end sooner:
+      # each of them would take 22 seconds instead of half a second.
+      - name: Let Windows PowerShell list its modules once
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $null = Get-Command Invoke-RestMethod
+          foreach ($try in 1..5) {
+            Start-Sleep 12
+            $ms = [int](Measure-Command { powershell.exe -NoProfile -Command 'Write-Host x' }).TotalMilliseconds
+            "a new process needs $ms ms"
+            if ($ms -lt 5000) { break }
+          }
       - name: Test
-        run: go test ./... -count=1
+        env:
+          # Windows ships without cgo, so its tests run without it.
+          CGO_ENABLED: ${{ matrix.goos == 'windows' && '0' || '1' }}
+        run: go test ./... -count=1 -timeout 20m
       - name: Build the archive
         env:
           TAG: ${{ github.ref_name }}
@@ -54,24 +85,53 @@ jobs:
           set -eu
           version="${TAG#v}"
           name="cravv-connect_${version}_${GOOS}_${GOARCH}"
+          if [ "$GOOS" = windows ]; then exe=.exe cgo=0; else exe="" cgo=1; fi
           mkdir -p "dist/$name"
-          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w -X github.com/cookwithcravv/cravv-connect/internal/cli.Version=${TAG}" \
-            -o "dist/$name/cravv-connect" ./cmd/cravv-connect
-          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "dist/$name/cravv-relay" ./cmd/cravv-relay
-          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "dist/$name/cravv-conformance" ./cmd/cravv-conformance
+          CGO_ENABLED=$cgo go build -trimpath -ldflags "-s -w -X github.com/cookwithcravv/cravv-connect/internal/cli.Version=${TAG}" \
+            -o "dist/$name/cravv-connect$exe" ./cmd/cravv-connect
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "dist/$name/cravv-relay$exe" ./cmd/cravv-relay
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "dist/$name/cravv-conformance$exe" ./cmd/cravv-conformance
+          if [ "$GOOS" = windows ]; then
+            # Starts the daemon at sign-in; a windowsgui program opens no console.
+            CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H=windowsgui" -o "dist/$name/cravv-connect-background.exe" ./cmd/cravv-connect-background
+          fi
           cp README.md LICENSE THIRD_PARTY_LICENSES "dist/$name/"
-          "dist/$name/cravv-connect" version | grep -F "cravv-connect ${TAG} (${GOOS}/${GOARCH})"
+          "dist/$name/cravv-connect$exe" version | grep -F "cravv-connect ${TAG} (${GOOS}/${GOARCH})"
+          if [ "$GOOS" = darwin ]; then
+            test "$(otool -l "dist/$name/cravv-connect" | awk '$1 == "minos" {print $2}')" = "$MACOSX_DEPLOYMENT_TARGET"
+          fi
           if [ "$GOOS" = linux ]; then
             # The README promises glibc 2.35: fail if a newer symbol slipped in.
             need="$(objdump -T "dist/$name/cravv-connect" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -n 1)"
             echo "cravv-connect needs glibc $need"
             test "$(printf '%s\n' "$need" 2.35 | sort -V | tail -n 1)" = 2.35
           fi
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          if [ "$GOOS" != windows ]; then
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          fi
+      - name: Zip the Windows archive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+          GOARCH: ${{ matrix.goarch }}
+        # install.ps1 takes its programs from these exact entries.
+        run: |
+          $name = "cravv-connect_$($env:TAG.Substring(1))_windows_$env:GOARCH"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          $zip = [IO.Compression.ZipFile]::OpenRead("$PWD/dist/$name.zip")
+          $entries = $zip.Entries.FullName
+          $zip.Dispose()
+          $entries
+          foreach ($program in 'cravv-connect.exe', 'cravv-connect-background.exe', 'cravv-relay.exe') {
+            if (@($entries -ceq "$name/$program").Count -ne 1) { throw "$name.zip has no entry $name/$program" }
+          }
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cravv-connect-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
           if-no-files-found: error
 
   publish:
@@ -91,22 +151,24 @@ jobs:
         working-directory: dist
         run: |
           set -eu
-          test "$(ls *.tar.gz | wc -l)" -eq 4
-          sha256sum *.tar.gz > SHA256SUMS
+          test "$(ls *.tar.gz *.zip | wc -l)" -eq 6
+          sha256sum *.tar.gz *.zip > SHA256SUMS
           cat SHA256SUMS
       # Signed provenance for each archive: `gh attestation verify <archive>
       # --repo <owner>/<repo>` checks it came from this workflow.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*.tar.gz
+          subject-path: |
+            dist/*.tar.gz
+            dist/*.zip
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         # A tag with a suffix (v1.2.0-rc.1) is a prerelease, which GitHub never
-        # marks as latest, so install.sh keeps installing the last real release.
+        # marks as latest, so the installers keep installing the last real release.
         run: |
           set -eu
           pre=""
           case "$TAG" in *-*) pre="--prerelease" ;; esac
-          gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag $pre
+          gh release create "$TAG" dist/*.tar.gz dist/*.zip dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag $pre

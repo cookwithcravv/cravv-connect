@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +24,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/install"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/relayproto"
@@ -68,6 +71,13 @@ type promptStep struct {
 }
 
 func askLine(ask, answer string) promptStep { return promptStep{ask: ask, answer: answer} }
+
+// passwordQuestion is how the CLI starts to ask for the password here.
+var passwordQuestion = map[bool]string{true: "Windows password", false: "Login password"}[runtime.GOOS == "windows"]
+
+// needsPassword is what a web page says here to an action without the password.
+var needsPassword = map[bool]string{true: "This needs your Windows password.", false: "This needs your login password."}[runtime.GOOS == "windows"]
+
 func askPassword(ask, answer string) promptStep {
 	return promptStep{password: true, ask: ask, answer: answer}
 }
@@ -195,7 +205,7 @@ func newFreshMachine(t *testing.T, r *Relay, name string) *freshMachine {
 		t: t, name: name, relay: r, home: home, prompt: &scriptPrompter{}, out: &syncBuffer{}, claude: &claudeCLI{home: home},
 		paths: config.Paths{
 			Home: state, Config: filepath.Join(state, "config.toml"), DB: filepath.Join(state, "store.db"),
-			Audit: filepath.Join(state, "audit.log"), Socket: filepath.Join(state, "d.sock"),
+			Audit: filepath.Join(state, "audit.log"), Socket: config.SocketPath(state),
 			Files: filepath.Join(state, "files"), Log: filepath.Join(state, "daemon.log"),
 		},
 	}
@@ -239,7 +249,7 @@ func (m *freshMachine) Install(_ context.Context, bin string) error {
 	desk := &Desktop{}
 	opts := daemon.Options{
 		Paths: m.paths, Config: cfg, Version: cli.BuildVersion(), Clock: core.SystemClock{}, Relay: rc,
-		Verifier: auth.Fake{Password: Password}, Desktop: desk, Username: "tester",
+		Verifier: auth.Fake{Password: Password}, Desktop: desk, Username: "tester", Hello: hello.Off{},
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore {
 			return daemon.SettingsIdentityStore{Settings: s}
 		},
@@ -250,7 +260,7 @@ func (m *freshMachine) Install(_ context.Context, bin string) error {
 		return err
 	}
 	n := &Node{t: m.t, Name: m.name, Dir: m.paths.Home, Proj: filepath.Join(m.home, "work", "proj"), Paths: m.paths,
-		Daemon: d, Clock: core.SystemClock{}, Desktop: desk, opts: opts}
+		Daemon: d, Clock: core.SystemClock{}, Desktop: desk, AgentOS: testOS, opts: opts}
 	n.start()
 	m.node = n
 	return nil
@@ -338,12 +348,12 @@ func TestAcceptance_6_Setup(t *testing.T) {
 		askPassword("Relay admin token", AdminToken),
 		askLine("Add cravv-connect to claude?", ""),
 		askLine("Pair a device now?", ""),
-		askPassword("Login password", Password),
+		askPassword(passwordQuestion, Password),
 		askLine("Local name for this peer", ""),
 	}
 	gpu.prompt.steps = []promptStep{
 		askLine("Join relay "+r.URL()+"?", "y"),
-		askPassword("Login password", Password),
+		askPassword(passwordQuestion, Password),
 		askLine("Local name for this peer", ""),
 		askLine("Add cravv-connect to claude?", "y"),
 	}
@@ -384,7 +394,14 @@ func TestAcceptance_6_Setup(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{installedBinary + " hook", `"mcp__cravv-connect__check_inbox"`, `"Bash(cravv-connect listen:*)"`} {
+		wanted := []string{`"mcp__cravv-connect__check_inbox"`, `"Bash(cravv-connect listen:*)"`}
+		if runtime.GOOS == "windows" {
+			wanted = append(wanted, `"PowerShell(cravv-connect listen *)"`)
+			wantExecHooks(t, settings, installedBinary)
+		} else {
+			wanted = append(wanted, installedBinary+" hook")
+		}
+		for _, want := range wanted {
 			if !strings.Contains(string(settings), want) {
 				t.Errorf("%s's Claude settings lack %s:\n%s", m.name, want, settings)
 			}
@@ -433,5 +450,31 @@ func TestAcceptance_6_Setup(t *testing.T) {
 	}
 	if out := mac.out.String(); !strings.Contains(out, "claude: already set up.") || len(mac.claude.runs) != 1 {
 		t.Fatalf("setup again: runs %q\n%s", mac.claude.runs, out)
+	}
+}
+
+// wantExecHooks checks the hooks as Windows gets them: the program and its
+// argument apart, so Claude Code needs no shell to run them.
+func wantExecHooks(t *testing.T, settings []byte, bin string) {
+	t.Helper()
+	var s struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Type, Command string
+				Args          []string
+			}
+		}
+	}
+	if err := json.Unmarshal(settings, &s); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{"UserPromptSubmit", "Stop"} {
+		groups := s.Hooks[event]
+		if len(groups) != 1 || len(groups[0].Hooks) != 1 {
+			t.Fatalf("%s hooks %+v", event, groups)
+		}
+		if h := groups[0].Hooks[0]; h.Type != "command" || h.Command != bin || !slices.Equal(h.Args, []string{"hook"}) {
+			t.Fatalf("%s hook %+v", event, h)
+		}
 	}
 }

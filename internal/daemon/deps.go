@@ -83,7 +83,7 @@ type Notifier interface {
 	Notify()
 }
 
-// DesktopNotifier shows a desktop notification (darwin: osascript; elsewhere a no-op).
+// DesktopNotifier shows a desktop notification (darwin: osascript; windows: a toast; elsewhere a no-op).
 type DesktopNotifier interface {
 	Notify(title, text string)
 }

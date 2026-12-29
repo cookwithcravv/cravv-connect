@@ -9,12 +9,14 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 )
 
 // lanRelayPort is the port of the LAN test relay setup starts.
@@ -69,14 +71,14 @@ func (s *setup) startLANRelay() (string, string, error) {
 	origin := "http://" + net.JoinHostPort(host, strconv.Itoa(lanRelayPort))
 	if s.sys.RelayHealthy(s.ctx, origin) == nil {
 		return "", "", fmt.Errorf("a relay already answers at %s. If another machine is on it, set this one up with `cravv-connect setup --join <code>` "+
-			"(a join code from `cravv-connect pair` there); if an earlier setup started it, stop it (pkill -x cravv-relay) and run setup again", origin)
+			"(a join code from `cravv-connect pair` there); if an earlier setup started it, stop it (%s) and run setup again", origin, stopRelayCommand(runtime.GOOS))
 	}
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", "", err
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw[:])
-	if err := os.MkdirAll(s.paths.Home, 0o700); err != nil {
+	if err := privfile.EnsureDir(s.paths.Home); err != nil {
 		return "", "", err
 	}
 	logPath := filepath.Join(s.paths.Home, "relay.log")
@@ -112,6 +114,15 @@ func (s *setup) startLANRelay() (string, string, error) {
 		fmt.Fprintln(s.w, "This test relay is reachable by anyone on this network. Use it only on a trusted network.")
 	}
 	return origin, token, nil
+}
+
+// stopRelayCommand is what a person runs to stop a relay an earlier setup
+// started.
+func stopRelayCommand(goos string) string {
+	if goos == "windows" {
+		return "taskkill /F /IM cravv-relay.exe"
+	}
+	return "pkill -x cravv-relay"
 }
 
 // loopbackHost reports whether host names this machine only (localhost or a

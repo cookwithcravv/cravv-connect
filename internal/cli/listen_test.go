@@ -6,14 +6,15 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 )
 
 const testWake = "wake-token-abc"
@@ -63,17 +64,21 @@ func TestListenWakeFileMustBePrivate(t *testing.T) {
 	fd := listenDaemon(t, ipc.ListenResult{Unread: 1, Pending: []ipc.PendingCount{{Link: 1, Machine: "mac", Kind: "message", Count: 1}}}, nil)
 	dir := t.TempDir()
 	good := filepath.Join(dir, "wake")
-	if err := os.WriteFile(good, []byte(testWake+"\n"), 0o600); err != nil {
+	if err := privfile.WriteFile(good, []byte(testWake+"\n")); err != nil {
 		t.Fatal(err)
 	}
 	if r := fd.run(nil, "listen", "--wake-file", good); r.code != 0 || !strings.Contains(r.stdout, "1 new message on link 1 from mac") {
 		t.Fatalf("private file: %d %q", r.code, r.stdout)
 	}
+	want := "must be 0600"
+	if runtime.GOOS == "windows" {
+		want = "can be read by other users"
+	}
 	open := filepath.Join(dir, "open")
 	if err := os.WriteFile(open, []byte(testWake), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if r := fd.run(nil, "listen", "--wake-file", open); r.code != 1 || !strings.Contains(r.stdout, "must be 0600") {
+	if r := fd.run(nil, "listen", "--wake-file", open); r.code != 1 || !strings.Contains(r.stdout, want) {
 		t.Fatalf("readable file: %d %q", r.code, r.stdout)
 	}
 	link := filepath.Join(dir, "link")
@@ -82,58 +87,6 @@ func TestListenWakeFileMustBePrivate(t *testing.T) {
 	}
 	if r := fd.run(nil, "listen", "--wake-file", link); r.code != 1 || !strings.Contains(r.stdout, "is a symbolic link") {
 		t.Fatalf("symlink: %d %q", r.code, r.stdout)
-	}
-}
-
-// Review focus: the wake file is checked on the descriptor that is read
-// (opened with O_NOFOLLOW, then fstat), so swapping the path for a symlink
-// or a FIFO between a check and the open does not work.
-func TestOpenWakeFileChecksTheOpenedFile(t *testing.T) {
-	dir := t.TempDir()
-	good := filepath.Join(dir, "wake")
-	if err := os.WriteFile(good, []byte(testWake), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f, err := openWakeFile(good)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	link := filepath.Join(dir, "link")
-	os.Symlink(good, link)
-	if _, err := openWakeFile(link); err == nil || !strings.Contains(err.Error(), "is a symbolic link") {
-		t.Fatalf("symlink: %v", err)
-	}
-	fifo := filepath.Join(dir, "fifo")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		f, err := openWakeFile(fifo)
-		if f != nil {
-			f.Close()
-		}
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "not a regular file") {
-			t.Fatalf("fifo: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("opening a FIFO blocked")
-	}
-	sub := filepath.Join(dir, "sub")
-	os.Mkdir(sub, 0o700)
-	if _, err := openWakeFile(sub); err == nil || !strings.Contains(err.Error(), "not a regular file") {
-		t.Fatalf("directory: %v", err)
-	}
-	loose := filepath.Join(dir, "loose")
-	os.WriteFile(loose, []byte(testWake), 0o600)
-	os.Chmod(loose, 0o640)
-	if _, err := openWakeFile(loose); err == nil || !strings.Contains(err.Error(), "must be 0600") {
-		t.Fatalf("group-readable: %v", err)
 	}
 }
 

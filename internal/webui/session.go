@@ -30,6 +30,8 @@ type uiSession struct {
 	flashes []flash
 	flows   map[string]*pairFlow
 	flowIDs []string // flow IDs, oldest first
+	hello   *helloStep
+	tasks   *taskHold
 	ended   bool
 }
 
@@ -132,7 +134,7 @@ func (s *uiSession) endFlowLocked(id string) {
 	}
 }
 
-// sweepFlows ends the expired pairings.
+// sweepFlows ends the expired pairings, approvals and held tasks.
 func (s *uiSession) sweepFlows(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,9 +143,17 @@ func (s *uiSession) sweepFlows(now time.Time) {
 			s.endFlowLocked(id)
 		}
 	}
+	// One that is being waited for ends with its prompt, which the daemon
+	// limits: cutting it off here would hide that nobody answered.
+	if s.hello != nil && !s.hello.waiting && !now.Before(s.hello.expires) {
+		s.endHelloLocked()
+	}
+	if s.tasks != nil && !now.Before(s.tasks.expires) {
+		s.endTasksLocked()
+	}
 }
 
-// end closes the session's connection and its pairings' connections.
+// end closes the session's connection and every other one it holds.
 func (s *uiSession) end() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -151,5 +161,7 @@ func (s *uiSession) end() {
 	for id := range s.flows {
 		s.endFlowLocked(id)
 	}
+	s.endHelloLocked()
+	s.endTasksLocked()
 	s.c.Close()
 }

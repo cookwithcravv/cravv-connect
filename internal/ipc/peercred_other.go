@@ -1,4 +1,4 @@
-//go:build !darwin && !linux
+//go:build unix && !darwin && !linux
 
 package ipc
 
@@ -7,8 +7,8 @@ import (
 	"net"
 )
 
-// peerUID is not implemented here: cravv-connect supports macOS and Linux
-// only, and on other systems every connection is refused.
+// peerUID is not implemented here: of the Unix systems cravv-connect
+// supports macOS and Linux only, and on others every connection is refused.
 func peerUID(net.Conn) (int, error) {
 	return -1, errors.New("peer credentials are not supported on this OS")
 }

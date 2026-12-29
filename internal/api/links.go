@@ -13,11 +13,11 @@ func (h *handlers) registerLinks(s *ipc.Server) {
 	// Cut-offs need no password, like pause and kill.
 	s.Register(ipc.MethodLinkDisconnect, ipc.Typed(h.linkDisconnect), ipc.GateNone)
 	s.Register(ipc.MethodLinkRestrict, ipc.Typed(h.linkRestrict), ipc.GateNone)
-	s.Register(ipc.MethodLinkPermit, ipc.Typed(h.linkPermit), ipc.GateUnlock)
+	approvable(s, ipc.MethodLinkPermit, h.linkPermit, ipc.GateUnlock)
 	// Rejecting needs nothing; accepting needs the password (checked by the
 	// daemon). Like every link method it acts only within the connection's
 	// scope: its own session's requests, or any for a human connection.
-	s.Register(ipc.MethodLinkDecide, ipc.Typed(h.linkDecide), ipc.GateNone)
+	approvable(s, ipc.MethodLinkDecide, h.linkDecide, ipc.GateNone)
 }
 
 // scope is the shared session a connection acts for: its own session when it
@@ -103,7 +103,7 @@ func (h *handlers) linkPermit(ctx context.Context, cs *ipc.ConnState, p ipc.Link
 	if err := required("permission", p.Permission); err != nil {
 		return nil, err
 	}
-	return h.p.Links.Permit(ctx, p.Link, p.Permission, cs.Unlocked())
+	return h.p.Links.Permit(ctx, p.Link, p.Permission, ipc.Authorized(ctx, cs))
 }
 
 func (h *handlers) linkDecide(ctx context.Context, cs *ipc.ConnState, p ipc.LinkDecideParams) (any, error) {
@@ -114,5 +114,5 @@ func (h *handlers) linkDecide(ctx context.Context, cs *ipc.ConnState, p ipc.Link
 	if err != nil {
 		return nil, err
 	}
-	return h.p.Links.Decide(ctx, scope, p.Link, p.Accept, p.Permission, cs.Unlocked())
+	return h.p.Links.Decide(ctx, scope, p.Link, p.Accept, p.Permission, ipc.Authorized(ctx, cs))
 }

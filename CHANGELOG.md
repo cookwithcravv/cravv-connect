@@ -19,11 +19,27 @@ change behaviour or wire formats, and the notes say so.
   A chat cannot link to itself, and managed sessions are not offered
   locally. The alias `local` is reserved: an upgrade renames a paired
   machine that had it to `peer-<id>` (or `peer-<id>-<n>` when that is taken).
+- Windows: cravv-connect runs natively on Windows 10 22H2 and Windows 11
+  (amd64 and arm64), without admin rights and without WSL. It has everything
+  except hosting managed sessions, which is not available there yet. See
+  "Windows" in the README and in `docs/security.md`.
+  - `scripts/install.ps1` installs and updates from one PowerShell line.
+    Releases carry `windows_amd64` and `windows_arm64` archives. The programs
+    are not code-signed.
+  - Windows Hello approves what needs the password elsewhere, with the Windows
+    password as the backup (2 wrong ones, then 30 minutes). In a chat that
+    shows no forms, Windows Hello takes the place of the 4-digit code.
+  - The daemon starts when you sign in. Windows does not restart it after a
+    crash.
 
 ### Changed
 
 - The store keys tasks and files by peer and ID (a schema migration on the
   first start), since both ends of a same-machine link share their IDs.
+- Built with Go 1.26.12, which fixes standard library vulnerabilities.
+- macOS and Linux: `daemon start` and `setup` no longer stop an outdated daemon
+  whose `config.toml` no longer loads, because it could not be started again.
+  It keeps running, and the command fails and says why.
 
 ### Fixed
 

@@ -16,6 +16,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/sealing"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 	"github.com/cookwithcravv/cravv-connect/internal/transport"
@@ -144,7 +145,7 @@ func d2Options(dir string, relay RelayFactory) Options {
 	return Options{
 		Paths: config.Paths{
 			Home: dir, Config: filepath.Join(dir, "config.toml"), DB: filepath.Join(dir, "store.db"),
-			Audit: filepath.Join(dir, "audit.log"), Socket: filepath.Join(dir, "daemon.sock"),
+			Audit: filepath.Join(dir, "audit.log"), Socket: config.SocketPath(dir),
 			Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 		},
 		Config:           config.Config{RelayURL: "https://relay.test", DeviceName: "test-mac"},
@@ -152,6 +153,7 @@ func d2Options(dir string, relay RelayFactory) Options {
 		Relay:            relay,
 		Desktop:          &d2Desktop{},
 		Username:         "tester",
+		Hello:            hello.Off{},
 		IdentityStore:    func(s store.SettingsStore) IdentityStore { return SettingsIdentityStore{Settings: s} },
 		ReconnectMin:     10 * time.Millisecond,
 		MaintenanceEvery: time.Hour,

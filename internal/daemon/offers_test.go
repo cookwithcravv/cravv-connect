@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,7 @@ func newOfferSvc(t *testing.T) (*OfferService, *offerEvents, store.Peer, string)
 	peer, _ := d2Peer(t, st, "mac")
 	rules, proj := offerTree(t)
 	svc := NewOfferService(st, offerPeers{st}, rules, core.NewFakeClock(d2Epoch), nil)
+	svc.goos = "linux"
 	ev := &offerEvents{}
 	svc.AddObserver(ev)
 	return svc, ev, peer, proj
@@ -223,6 +225,18 @@ func TestOfferRemoveAndUnpair(t *testing.T) {
 	}
 }
 
+func TestClaudeNotFoundText(t *testing.T) {
+	for goos, want := range map[string]string{
+		"darwin":  "claude not found by the daemon: set CRAVV_CLAUDE in the daemon's service environment",
+		"linux":   "claude not found by the daemon: set CRAVV_CLAUDE in the daemon's service environment",
+		"windows": "claude not found by the daemon: set CRAVV_CLAUDE as a saved user environment variable, then restart the daemon from a new terminal",
+	} {
+		if got := claudeNotFoundText(goos); got != want {
+			t.Errorf("%s: %q", goos, got)
+		}
+	}
+}
+
 // An offer is refused when the daemon cannot find claude, the only agent
 // it could run, unless forced; nothing is stored then.
 func TestOfferSetNeedsClaude(t *testing.T) {
@@ -231,7 +245,7 @@ func TestOfferSetNeedsClaude(t *testing.T) {
 	svc.SetClaudeCheck(func() error { return ErrClaudeNotFound })
 	in := OfferInput{Peer: "mac", Label: "trainer", Folder: proj, Permission: core.PermTasksAuto}
 	_, err := svc.Set(ctx, in, AuthPassword)
-	if !errors.Is(err, ErrClaudeNotFound) || err.Error() != "claude not found by the daemon: set CRAVV_CLAUDE in the daemon's service environment" {
+	if !errors.Is(err, ErrClaudeNotFound) || err.Error() != claudeNotFoundText(runtime.GOOS) {
 		t.Fatalf("without claude: %v", err)
 	}
 	if list, _ := svc.List(ctx, ""); len(list) != 0 {
@@ -248,43 +262,20 @@ func TestOfferSetNeedsClaude(t *testing.T) {
 	}
 }
 
-// ResolveClaude finds claude as FindClaude does, and says whether it did.
-func TestResolveClaude(t *testing.T) {
-	dir := t.TempDir()
-	exe := filepath.Join(dir, "claude")
-	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
+func TestNoOffersOnWindows(t *testing.T) {
+	svc, _, _, proj := newOfferSvc(t)
+	ctx := context.Background()
+	svc.goos = "windows"
+	in := OfferInput{Peer: "mac", Label: "x", Folder: proj, Permission: core.PermMessages}
+	const want = "managed sessions are not available on Windows yet"
+	if _, err := svc.Set(ctx, in, AuthPassword); err == nil || err.Error() != want {
+		t.Errorf("Set = %v", err)
 	}
-	noenv := func(string) string { return "" }
-	env := func(v string) func(string) string {
-		return func(k string) string {
-			if k == EnvClaude {
-				return v
-			}
-			return ""
-		}
+	if _, err := svc.Remove(ctx, "mac", "x", AuthPassword); err == nil || err.Error() != want {
+		t.Errorf("Remove = %v", err)
 	}
-	nowhere := func(string) (string, error) { return "", errors.New("not found") }
-	onPath := func(string) (string, error) { return exe, nil }
-	for _, c := range []struct {
-		name   string
-		getenv func(string) string
-		look   func(string) (string, error)
-		home   string
-		want   string
-		ok     bool
-	}{
-		{"CRAVV_CLAUDE", env(exe), nowhere, "", exe, true},
-		{"CRAVV_CLAUDE missing", env(filepath.Join(dir, "gone")), onPath, "", filepath.Join(dir, "gone"), false},
-		{"PATH", noenv, onPath, "", exe, true},
-		{"nowhere", noenv, nowhere, t.TempDir(), "claude", false},
-	} {
-		got, ok := ResolveClaude(c.getenv, c.look, c.home)
-		if got != c.want || ok != c.ok {
-			t.Errorf("%s: %q %v, want %q %v", c.name, got, ok, c.want, c.ok)
-		}
-		if FindClaude(c.getenv, c.look, c.home) != got {
-			t.Errorf("%s: FindClaude differs", c.name)
-		}
+	svc.goos = "darwin"
+	if _, err := svc.Set(ctx, in, AuthPassword); err != nil {
+		t.Errorf("Set on macOS = %v", err)
 	}
 }

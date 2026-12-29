@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"syscall"
+	"runtime"
 
 	"github.com/cookwithcravv/cravv-connect/internal/app"
 	"github.com/cookwithcravv/cravv-connect/internal/config"
+	"github.com/cookwithcravv/cravv-connect/internal/detach"
 	"github.com/cookwithcravv/cravv-connect/internal/install"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 	"github.com/cookwithcravv/cravv-connect/internal/store/sqlite"
 )
@@ -51,6 +53,20 @@ type Env struct {
 	ServiceSetup ServiceInstaller  // installs the login service; nil when unsupported
 	Agents       *install.Registry // agent installers; nil disables `install`
 	Setup        SetupSystem       // network and processes for `setup`; nil uses the real ones
+
+	// GOOS is the system the commands run on; empty means this one.
+	GOOS string
+	// Console opens the console a person is looking at, to show them the number
+	// of a Windows Hello prompt. It fails when there is none. Nil outside
+	// Windows: no prompt is ever started then.
+	Console func() (io.WriteCloser, error)
+}
+
+func (e *Env) goos() string {
+	if e.GOOS != "" {
+		return e.GOOS
+	}
+	return runtime.GOOS
 }
 
 // ServiceInstaller installs and removes the login service.
@@ -74,6 +90,7 @@ func DefaultEnv() *Env {
 		},
 		Spawn:      spawnDetached,
 		Executable: os.Executable,
+		Console:    openConsole,
 		OpenSettings: func(dbPath string) (store.SettingsStore, func() error, error) {
 			db, err := sqlite.Open(dbPath)
 			if err != nil {
@@ -92,19 +109,19 @@ func DefaultEnv() *Env {
 	return env
 }
 
-// spawnDetached starts exe in its own session with output appended to
+// spawnDetached starts exe detached from this process, with output appended to
 // logPath. The returned channel is closed if the process exits while this
 // one still runs (it keeps running after this process exits).
 func spawnDetached(exe string, args []string, logPath string) (<-chan struct{}, error) {
-	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	logf, err := privfile.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY)
 	if err != nil {
 		return nil, err
 	}
 	defer logf.Close()
 	cmd := exec.Command(exe, args...)
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
+	cmd, err = detach.Start(cmd)
+	if err != nil {
 		return nil, err
 	}
 	exited := make(chan struct{})

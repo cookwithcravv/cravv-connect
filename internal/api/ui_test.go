@@ -81,7 +81,7 @@ func TestUIStartReturnsLaunchURL(t *testing.T) {
 func TestUIMethodsRefuseAgentConnections(t *testing.T) {
 	_, ui, dial := uiServer(t)
 	c := dial()
-	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "claude", ProjectDir: "/work/proj"}, nil); err != nil {
+	if err := c.Call(bg, ipc.MethodSessionRegister, ipc.SessionRegisterParams{Agent: "claude", ProjectDir: abs("/work/proj")}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Call(bg, ipc.MethodAuthUnlock, ipc.UnlockParams{Password: "hunter2"}, nil); err != nil {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,8 @@ import (
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/install"
+	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/pathguard"
 	"github.com/spf13/cobra"
 )
 
@@ -129,53 +132,127 @@ func newUninstallCmd(env *Env) *cobra.Command {
 func newDaemonInstallCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "install",
-		Short: "Run the daemon at login (launchd on macOS, systemd on Linux) and start it now",
+		Short: daemonInstallShort(runtime.GOOS),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if env.ServiceSetup == nil {
-				return install.ErrNoServiceManager
-			}
-			bin, err := serviceBinary(env)
-			if err != nil {
-				return err
-			}
-			ctx := cmd.Context()
-			if err := env.ServiceSetup.Install(ctx, bin); err != nil {
-				return err
-			}
-			deadline := time.Now().Add(installWait)
-			for !daemonUp(ctx, env) {
-				if time.Now().After(deadline) {
-					return fmt.Errorf("the login service is installed but the daemon did not answer within %s; see %s",
-						installWait, daemonLogHint(env))
-				}
-				time.Sleep(100 * time.Millisecond)
-			}
-			fmt.Fprintln(env.Stdout, "Daemon installed as a login service and started.")
-			if runtime.GOOS == "linux" {
-				fmt.Fprintln(env.Stdout, "On a headless Linux box, run `loginctl enable-linger $USER` so it keeps running after you log out.")
-			}
-			return nil
+			return installDaemon(cmd.Context(), env, runtime.GOOS)
 		},
 	}
+}
+
+func daemonInstallShort(goos string) string {
+	if goos == "windows" {
+		return "Start the daemon when you sign in to Windows, and start it now (not restarted after a crash)"
+	}
+	return "Run the daemon at login (launchd on macOS, systemd on Linux) and start it now"
+}
+
+func installDaemon(ctx context.Context, env *Env, goos string) error {
+	if env.ServiceSetup == nil {
+		return install.ErrNoServiceManager
+	}
+	bin, err := serviceBinary(env)
+	if err != nil {
+		return err
+	}
+	if goos == "windows" {
+		return installAtSignIn(ctx, env, bin)
+	}
+	if err := env.ServiceSetup.Install(ctx, bin); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(installWait)
+	for !daemonUp(ctx, env) {
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the login service is installed but the daemon did not answer within %s; see %s",
+				installWait, daemonLogHint(env))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	fmt.Fprintln(env.Stdout, "Daemon installed as a login service and started.")
+	if goos == "linux" {
+		fmt.Fprintln(env.Stdout, "On a headless Linux box, run `loginctl enable-linger $USER` so it keeps running after you log out.")
+	}
+	return nil
+}
+
+// installAtSignIn sets up the Windows sign-in entry. That entry only starts
+// the daemon, so a running one (perhaps another version) is stopped here
+// first, once the entry is in place and the daemon can be started again.
+func installAtSignIn(ctx context.Context, env *Env, bin string) error {
+	paths, err := env.Paths()
+	if err != nil {
+		return err
+	}
+	running, err := daemonAnswers(ctx, env, nil)
+	if err != nil {
+		return err
+	}
+	if err := env.ServiceSetup.Install(ctx, bin); err != nil {
+		return err
+	}
+	promise, on := signInPromise(env)
+	if running {
+		if err := canStart(env, paths); err != nil {
+			return fmt.Errorf("the daemon running now was left as it is: %w\nAbout sign-in: %s", err, promise)
+		}
+		if err := stopDaemon(ctx, env); err != nil {
+			return fmt.Errorf("the daemon running now did not stop: %w\nAbout sign-in: %s", err, promise)
+		}
+	}
+	if !daemonUp(ctx, env) {
+		if err := startDaemon(ctx, env); err != nil {
+			return fmt.Errorf("the daemon did not start now: %w\nAbout sign-in: %s", err, promise)
+		}
+	}
+	if on {
+		fmt.Fprintln(env.Stdout, "The daemon is running and will start when you sign in to Windows.")
+	} else {
+		fmt.Fprintln(env.Stdout, "The daemon is running, but "+promise)
+	}
+	fmt.Fprintln(env.Stdout, "Windows does not restart it after a crash: run `cravv-connect daemon start` if that happens.")
+	return nil
 }
 
 func newDaemonUninstallCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "uninstall",
-		Short: "Stop the daemon and remove the login service",
+		Short: onWindows("Stop the daemon and no longer start it when you sign in to Windows", "Stop the daemon and remove the login service"),
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if env.ServiceSetup == nil {
-				return install.ErrNoServiceManager
-			}
-			if err := env.ServiceSetup.Uninstall(cmd.Context()); err != nil {
-				return err
-			}
-			fmt.Fprintln(env.Stdout, "Daemon service removed.")
-			return nil
+			return uninstallDaemon(cmd.Context(), env, runtime.GOOS)
 		},
 	}
+}
+
+func uninstallDaemon(ctx context.Context, env *Env, goos string) error {
+	if env.ServiceSetup == nil {
+		return install.ErrNoServiceManager
+	}
+	if goos == "windows" {
+		if _, err := daemonAnswers(ctx, env, nil); errors.Is(err, ipc.ErrOtherRights) {
+			return err // it could not be stopped, so nothing is removed either
+		}
+	}
+	if err := env.ServiceSetup.Uninstall(ctx); err != nil {
+		return err
+	}
+	if goos != "windows" {
+		fmt.Fprintln(env.Stdout, "Daemon service removed.")
+		return nil
+	}
+	// Removing the sign-in entry does not stop the daemon it started.
+	fmt.Fprintln(env.Stdout, "The daemon no longer starts when you sign in to Windows.")
+	stopped, err := stopDaemonReport(ctx, env)
+	if err != nil {
+		return err
+	}
+	if stopped {
+		fmt.Fprintln(env.Stdout, "Daemon stopped.")
+	} else {
+		fmt.Fprintln(env.Stdout, "Daemon is not running.")
+	}
+	return nil
 }
 
 // installWait is how long `daemon install` waits for the service's daemon to answer.
@@ -189,28 +266,48 @@ func serviceBinary(env *Env) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// On Windows this keeps a path through a junction as it is. That is right:
+	// such a path works, and a junction like Scoop's "current" leads to the new
+	// version after an update, while the resolved path would name the old one.
 	if resolved, err := filepath.EvalSymlinks(bin); err == nil {
 		bin = resolved
 	}
-	if isTemporaryBinary(bin) {
+	if isTemporaryBinary(runtime.GOOS, bin) {
 		return "", fmt.Errorf("refusing to install %s: it is a temporary build that will be deleted; "+
 			"install a built binary first, e.g. make build then bin/cravv-connect daemon install", bin)
 	}
 	return bin, nil
 }
 
-func isTemporaryBinary(bin string) bool {
-	if strings.Contains(bin, "/go-build") {
+func isTemporaryBinary(goos, bin string) bool {
+	hasPrefix := strings.HasPrefix
+	if goos == "windows" { // where letter case does not matter
+		bin = strings.ReplaceAll(bin, "/", `\`)
+		if strings.Contains(strings.ToLower(bin), `\go-build`) {
+			return true
+		}
+		hasPrefix = func(s, prefix string) bool {
+			return len(s) >= len(prefix) && strings.EqualFold(s[:len(prefix)], prefix)
+		}
+	} else if strings.Contains(bin, "/go-build") {
 		return true
 	}
-	tmps := []string{os.TempDir()}
-	if r, err := filepath.EvalSymlinks(os.TempDir()); err == nil {
+	// Both as they are written and as they really are: on Windows a junction or
+	// a short name (C:\Users\RUNNER~1) can stand in either. On other systems
+	// serviceBinary has resolved bin already.
+	bins, tmps := []string{bin}, []string{os.TempDir()}
+	if r, err := pathguard.RealPath(bin); err == nil {
+		bins = append(bins, r)
+	}
+	if r, err := pathguard.RealPath(os.TempDir()); err == nil {
 		tmps = append(tmps, r)
 	}
 	for _, tmp := range tmps {
 		tmp = filepath.Clean(tmp)
-		if tmp != "/" && strings.HasPrefix(bin, tmp+string(filepath.Separator)) {
-			return true
+		for _, b := range bins {
+			if tmp != "/" && hasPrefix(b, tmp+string(filepath.Separator)) {
+				return true
+			}
 		}
 	}
 	return false

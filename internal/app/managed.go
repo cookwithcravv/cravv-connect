@@ -17,6 +17,7 @@ func init() {
 		kind string
 	}{
 		{daemon.ErrBadOffer, ipc.KindBadRequest},
+		{daemon.ErrNoManagedSessions, ipc.KindBadRequest},
 		{daemon.ErrBadFolder, ipc.KindBadRequest},
 		{daemon.ErrShellNotConfirmed, ipc.KindBadRequest},
 		{store.ErrOfferLabelTaken, ipc.KindBadRequest},
@@ -74,7 +75,7 @@ func (a offers) Set(ctx context.Context, p ipc.OfferSetParams, unlocked bool) (i
 		Peer: p.Machine, Label: p.Label, Folder: p.Folder, Agent: p.Agent, Permission: perm, RunMode: mode, ShellConfirm: p.ShellConfirm, Force: p.Force,
 		MaxConcurrent: p.MaxConcurrent, IdleTimeout: time.Duration(p.IdleTimeoutS) * time.Second, MaxTurnsPerRun: p.MaxTurnsPerRun,
 		RunTimeout: time.Duration(p.RunTimeoutS) * time.Second, RunsPerHour: p.RunsPerHour, RunsPerDay: p.RunsPerDay,
-	}, authority(unlocked))
+	}, authority(ctx, unlocked))
 	if err != nil {
 		return ipc.OfferView{}, err
 	}
@@ -82,7 +83,7 @@ func (a offers) Set(ctx context.Context, p ipc.OfferSetParams, unlocked bool) (i
 }
 
 func (a offers) Remove(ctx context.Context, machine, label string, unlocked bool) error {
-	_, err := a.d.Offers().Remove(ctx, machine, label, authority(unlocked))
+	_, err := a.d.Offers().Remove(ctx, machine, label, authority(ctx, unlocked))
 	return err
 }
 

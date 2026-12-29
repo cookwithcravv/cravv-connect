@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile/privtest"
 )
 
 var t0 = time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)
 
-func TestFileLoggerAppendsJSONLWith0600(t *testing.T) {
+func TestFileLoggerAppendsJSONLToAPrivateFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.log")
 	clock := core.NewFakeClock(t0)
 	l := NewFileLogger(path, clock)
@@ -26,13 +27,7 @@ func TestFileLoggerAppendsJSONLWith0600(t *testing.T) {
 	if err := l.Record(Event{TS: explicit, Type: EvKill}); err != nil {
 		t.Fatal(err)
 	}
-	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %o, want 600", fi.Mode().Perm())
-	}
+	privtest.Private(t, path)
 	raw, _ := os.ReadFile(path)
 	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
 	if len(lines) != 2 {
@@ -64,10 +59,7 @@ func TestFileLoggerTightensExistingPermissions(t *testing.T) {
 	if err := NewFileLogger(path, core.NewFakeClock(t0)).Record(Event{Type: EvKill}); err != nil {
 		t.Fatal(err)
 	}
-	fi, _ := os.Stat(path)
-	if fi.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %o, want 600", fi.Mode().Perm())
-	}
+	privtest.Private(t, path)
 }
 
 func TestReadEventsLastN(t *testing.T) {

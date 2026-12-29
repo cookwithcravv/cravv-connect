@@ -129,15 +129,7 @@ func TestSameMachineLinksEndToEnd(t *testing.T) {
 		t.Fatalf("the sending chat was asked to approve: %q", text)
 	}
 	human.Answer(Dismiss("decline"))
-	text := trainer.call("review_pending", nil)
-	code := n.Desktop.Code()
-	item := "task-" + task.TaskID
-	if len(code) != 4 || !strings.Contains(text, item) || strings.Contains(text, code) {
-		t.Fatalf("review_pending %q with code %q", text, code)
-	}
-	if text := trainer.call("review_pending", map[string]any{"item": item, "decision": "accept", "code": code}); !strings.Contains(text, "approved by the human") {
-		t.Fatalf("the typed code %q", text)
-	}
+	approveWithoutForm(t, trainer, n, "task-"+task.TaskID, instr)
 	Eventually(t, wait, "task in trainer's inbox", func() bool {
 		inbox += trainer.call("check_inbox", nil)
 		return strings.Contains(inbox, instr)

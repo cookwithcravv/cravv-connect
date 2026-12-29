@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 )
 
@@ -331,7 +333,7 @@ func TestNoUnlockOutlivesTheRequest(t *testing.T) {
 		a.follow("/status", "/status/resume", url.Values{"password": {"nope"}})
 	}
 	wantContains(t, a.follow("/status", "/status/resume", url.Values{"password": {"pw"}}).body,
-		"Too many wrong passwords. Password actions are locked for 15 minutes.")
+		fmt.Sprintf("Too many wrong passwords. Password actions are locked for %d minutes.", core.LockoutDuration/time.Minute))
 }
 
 // A cookie replayed from another client (another local process that read
@@ -381,5 +383,27 @@ func TestOldestSessionEndsPastTheCap(t *testing.T) {
 	}
 	if r := first.get("/status"); r.code != http.StatusUnauthorized {
 		t.Fatalf("oldest session: %d", r.code)
+	}
+}
+
+// People who sign in to Windows with a PIN take it for the password.
+func TestPasswordLabelPerSystem(t *testing.T) {
+	const field = ` <input type="password" name="password"`
+	for goos, want := range map[string]string{
+		"windows": "Windows password (not your PIN)", "darwin": "Login password", "linux": "Login password",
+	} {
+		v, err := loadViews(goos)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, tmpl := range v.byName {
+			var b strings.Builder
+			if err := tmpl.ExecuteTemplate(&b, "password", false); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(b.String(), `<label class="password">`+want+field) {
+				t.Errorf("%s, %s: %s", goos, name, b.String())
+			}
+		}
 	}
 }

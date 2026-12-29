@@ -13,7 +13,7 @@ func TestReviewNeedsTheSharedSession(t *testing.T) {
 	h := newHarness(t)
 	lw := h.w.lw
 	c := h.session(t)
-	for _, m := range []string{ipc.MethodReviewList, ipc.MethodReviewDecide, ipc.MethodReviewCode} {
+	for _, m := range []string{ipc.MethodReviewList, ipc.MethodReviewDecide, ipc.MethodReviewCode, ipc.MethodReviewHello} {
 		if err := c.Call(bg, m, map[string]any{"item": "link-3"}, nil); !errors.Is(err, core.ErrNotShared) {
 			t.Fatalf("%s before sharing: %v", m, err)
 		}
@@ -41,5 +41,8 @@ func TestReviewNeedsTheSharedSession(t *testing.T) {
 	}
 	if got := lw.last(); got != "review.code S1 link-3" {
 		t.Fatalf("code call %q", got)
+	}
+	if err := c.Call(bg, ipc.MethodReviewHello, ipc.ReviewItemParams{Item: "link-3"}, &res); err != nil || lw.last() != "review.hello S1 link-3" {
+		t.Fatalf("hello %v, %q", err, lw.last())
 	}
 }

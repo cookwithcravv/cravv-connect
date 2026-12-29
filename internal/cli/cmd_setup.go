@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/cookwithcravv/cravv-connect/internal/config"
+	"github.com/cookwithcravv/cravv-connect/internal/install"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/joincode"
 	"github.com/cookwithcravv/cravv-connect/internal/relayaddr"
@@ -31,7 +32,7 @@ func newSetupCmd(env *Env) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "setup",
 		Short: "Set this machine up step by step: relay, daemon, agents, pairing (safe to run again)",
-		Long: "Set this machine up step by step: the relay (or a LAN test relay), init, the daemon as a login service,\n" +
+		Long: "Set this machine up step by step: the relay (or a LAN test relay), init, the daemon" + onWindows("", " as a login service") + ",\n" +
 			"the agent integrations, and pairing a device. Run it again at any time: it shows what is set up and\n" +
 			"offers the missing steps. On another machine, use `cravv-connect setup --join <code>` with the join\n" +
 			"code this machine shows.",
@@ -58,6 +59,10 @@ func newSetupCmd(env *Env) *cobra.Command {
 // setupOnlineWait is how long setup waits for the daemon to reach the relay.
 var setupOnlineWait = 30 * time.Second
 
+// setupCheckWait is how long setup waits for a daemon to say anything
+// (checkWindow). Longer than the local connection waits for one to accept.
+var setupCheckWait = 10 * time.Second
+
 // setup runs the wizard. Each step checks what is already done, so running
 // it again only offers what is missing.
 type setup struct {
@@ -79,6 +84,9 @@ type setup struct {
 func runSetup(ctx context.Context, env *Env, o setupOptions) error {
 	paths, err := env.Paths()
 	if err != nil {
+		return err
+	}
+	if err := checkWindow(ctx, env); err != nil {
 		return err
 	}
 	s := &setup{ctx: ctx, env: env, sys: env.setupSystem(), o: o, w: env.Stdout, paths: paths}
@@ -105,6 +113,13 @@ func runSetup(ctx context.Context, env *Env, o setupOptions) error {
 		}
 		s.resetting, configured = true, false
 	}
+	// Setup installs the daemon after it wrote the new configuration, so find
+	// out now whether that will work.
+	if !configured {
+		if err := canInstall(env); err != nil {
+			return s.finishReset(cfg, err)
+		}
+	}
 	if jc != nil {
 		err = s.joinFlow(*jc, cfg, configured)
 	} else {
@@ -113,11 +128,36 @@ func runSetup(ctx context.Context, env *Env, o setupOptions) error {
 	return s.finishReset(cfg, err)
 }
 
-// stopForReset stops a running daemon before init writes the new relay; it
-// is called only after the new relay answers and was confirmed.
-func (s *setup) stopForReset() error {
-	if !s.resetting || !daemonUp(s.ctx, s.env) {
+// checkWindow finds out on Windows, before setup changes anything, whether the
+// daemon can be set up from this window: one with other rights refuses it, and
+// one that hangs would never answer, but still holds the store.
+func checkWindow(ctx context.Context, env *Env) error {
+	if env.goos() != "windows" {
 		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, setupCheckWait)
+	defer cancel()
+	err := askStatus(ctx, env, nil)
+	if errors.Is(err, ipc.ErrNoAnswer) || err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return ipc.ErrNoAnswer
+	}
+	return unreachable(err)
+}
+
+// stopForReset stops a running daemon before init writes the new relay; it
+// is called only after the new relay answers and was confirmed. A daemon that
+// could not be started again is not stopped.
+func (s *setup) stopForReset() error {
+	if !s.resetting {
+		return nil
+	}
+	if err := askStatus(s.ctx, s.env, nil); errors.Is(err, ipc.ErrNoAnswer) {
+		return err // it may hang since checkWindow
+	} else if err != nil {
+		return nil
+	}
+	if err := canInstall(s.env); err != nil {
+		return err
 	}
 	s.stopped = true
 	return s.run(newDaemonStopCmd)
@@ -286,13 +326,17 @@ func (s *setup) daemonOnline(install, needRelay bool) (ipc.StatusResult, error) 
 	s.section("Daemon")
 	if !daemonUp(s.ctx, s.env) {
 		if !install {
-			ok, err := s.agree("The daemon is not running. Install it as a login service and start it?", true)
+			ok, err := s.agree(onWindows("The daemon is not running. Start it now and whenever you sign in to Windows?",
+				"The daemon is not running. Install it as a login service and start it?"), true)
 			if err != nil {
 				return ipc.StatusResult{}, err
 			}
 			if !ok {
 				return ipc.StatusResult{}, errors.New("setup needs the daemon: run `cravv-connect daemon install` or `cravv-connect daemon run`")
 			}
+		}
+		if err := canInstall(s.env); err != nil {
+			return ipc.StatusResult{}, err
 		}
 		if err := s.run(newDaemonInstallCmd); err != nil {
 			return ipc.StatusResult{}, err
@@ -396,10 +440,9 @@ func (s *setup) agents() error {
 			continue
 		}
 		if c, ok := i.(outdatedChecker); ok && c.Outdated() {
-			if err := i.Install(s.ctx, bin); err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+			if err := s.installAgent(i, bin, "Updated cravv-connect for %s to this version. Restart it so it loads the new version.\n"); err != nil {
+				return err
 			}
-			fmt.Fprintf(s.w, "Updated cravv-connect for %s to this version. Restart it so it loads the new version.\n", name)
 			continue
 		}
 		ok, err := s.agree(fmt.Sprintf("Add cravv-connect to %s?", name), true)
@@ -410,10 +453,26 @@ func (s *setup) agents() error {
 			fmt.Fprintf(s.w, "%s: skipped. Later: `cravv-connect install %s`.\n", name, name)
 			continue
 		}
-		if err := i.Install(s.ctx, bin); err != nil {
-			return fmt.Errorf("%s: %w", name, err)
+		if err := s.installAgent(i, bin, "Installed cravv-connect for %s. Restart it so it loads the MCP server.\n"); err != nil {
+			return err
 		}
-		fmt.Fprintf(s.w, "Installed cravv-connect for %s. Restart it so it loads the MCP server.\n", name)
+	}
+	return nil
+}
+
+// installAgent installs one integration and prints done, a format that
+// takes the agent's name. When the user has to add the MCP server by hand,
+// it prints how and setup carries on: nothing later in setup needs it.
+func (s *setup) installAgent(i install.Installer, bin, done string) error {
+	err := i.Install(s.ctx, bin)
+	var manual *install.ManualEntryError
+	switch {
+	case errors.As(err, &manual):
+		fmt.Fprintf(s.w, "%s: %v\n\nThen restart it so it loads the MCP server.\n", i.Name(), manual)
+	case err != nil:
+		return fmt.Errorf("%s: %w", i.Name(), err)
+	default:
+		fmt.Fprintf(s.w, done, i.Name())
 	}
 	return nil
 }
@@ -446,7 +505,20 @@ func (s *setup) offerPairing(st ipc.StatusResult) error {
 		fmt.Fprintln(s.w, "Later: `cravv-connect pair` shows a join code for the other machine.")
 		return nil
 	}
-	return withConn(s.ctx, s.env, func(c Caller) error { return pairNow(s.ctx, s.env, c, true) })
+	return s.pairing(func(c Caller) error { return pairNow(s.ctx, s.env, c, true) })
+}
+
+// pairing runs the step that a person approves. When neither Windows Hello nor
+// a password worked for them, it says how to get one that does: there is no
+// third way.
+func (s *setup) pairing(step func(Caller) error) error {
+	err := withConn(s.ctx, s.env, step)
+	var refused *passwordError
+	if errors.As(err, &refused) {
+		fmt.Fprintln(s.env.Stderr, "Neither Windows Hello nor a password worked, so this PC is not paired. If Windows Hello is not set up, "+
+			addPIN+" Then run setup again.")
+	}
+	return err
 }
 
 func (s *setup) done() {

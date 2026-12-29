@@ -71,8 +71,10 @@ func TestListenerWakesForTasksAndUpdates(t *testing.T) {
 	t.Parallel()
 	_, a, b := NewPair(t)
 	l := LinkUp(t, a, b, "tasks-auto")
-	Inbox(t, l.A.C) // the link notices
-	Inbox(t, l.B.C)
+	// The link notices. A link is active a moment before its notice is stored.
+	for _, c := range []*ipc.Client{l.A.C, l.B.C} {
+		WaitItem(t, c, wait, "the link notice", func(it ipc.InboxView) bool { return it.Kind == "link" })
+	}
 
 	bl := b.StartListener(l.B.Res.WakeToken)
 	Silent(t, bl, 300*time.Millisecond, "nothing sent yet")

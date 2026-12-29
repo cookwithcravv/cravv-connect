@@ -57,14 +57,14 @@ func TestOffersSetConfirmsShellAndAsksForThePassword(t *testing.T) {
 		t.Fatalf("code %d %q %q", r.code, r.stdout, r.stderr)
 	}
 	if !strings.Contains(r.stdout, shellWarning) || !strings.Contains(r.stdout, "including talking to the local cravv-connect daemon without a token, reading ~/.cravv-connect, and editing your ~/.claude settings") ||
-		!strings.Contains(r.stdout, "Offer trainer to mac: /work/glow-v2/train (shell, tasks-auto).") ||
+		!strings.Contains(r.stdout, "Offer trainer to mac: "+abs("/work/glow-v2/train")+" (shell, tasks-auto).") ||
 		!strings.Contains(r.stdout, "new:trainer") {
 		t.Fatalf("stdout %q", r.stdout)
 	}
 	if !slices.Equal(p.asked, []string{"line: Type shell to confirm", "password: " + passwordPrompt}) {
 		t.Fatalf("asked %q", p.asked)
 	}
-	want := `{"machine":"mac","label":"trainer","folder":"/work/glow-v2/train","permission":"tasks-auto","run_mode":"shell","shell_confirm":"shell","run_timeout_s":7200,"runs_per_hour":5}`
+	want := `{"machine":"mac","label":"trainer","folder":"` + absJSON("/work/glow-v2/train") + `","permission":"tasks-auto","run_mode":"shell","shell_confirm":"shell","run_timeout_s":7200,"runs_per_hour":5}`
 	if got := fd.params(ipc.MethodOffersSet); got != want {
 		t.Fatalf("params %s\nwant %s", got, want)
 	}
@@ -83,7 +83,7 @@ func TestOffersSetForce(t *testing.T) {
 	})
 	fd.start()
 	r := fd.run(&fakePrompter{passwords: []string{"pw"}}, "offers", "set", "mac", "trainer", "--folder", "train", "--permission", "messages", "--force")
-	if r.code != 0 || fd.params(ipc.MethodOffersSet) != `{"machine":"mac","label":"trainer","folder":"/work/glow-v2/train","permission":"messages","run_mode":"read-only","force":true}` {
+	if r.code != 0 || fd.params(ipc.MethodOffersSet) != `{"machine":"mac","label":"trainer","folder":"`+absJSON("/work/glow-v2/train")+`","permission":"messages","run_mode":"read-only","force":true}` {
 		t.Fatalf("code %d %q params %s", r.code, r.stderr, fd.params(ipc.MethodOffersSet))
 	}
 }
@@ -197,5 +197,35 @@ func TestSessionsShowsOffers(t *testing.T) {
 		"gpu    tasks-auto      claude  gpu-box/new:gpu\n"
 	if r.code != 0 || r.stdout != want {
 		t.Fatalf("code %d\n%s\nwant\n%s", r.code, r.stdout, want)
+	}
+}
+
+// Offers cannot be made on Windows, so no text there sends a person to them.
+func TestNoManagedSessionsPerSystem(t *testing.T) {
+	const makeOne = "No offers. Make one with: cravv-connect offers set <machine> <label> --folder <dir> --permission tasks-auto\n"
+	const startOne = "No managed sessions. A paired machine starts one by connecting to new:<label> of an offer (see cravv-connect offers).\n"
+	for goos, want := range map[string][2]string{
+		"darwin":  {makeOne, startOne},
+		"linux":   {makeOne, startOne},
+		"windows": {"No offers: managed sessions are not available on Windows yet.\n", "No managed sessions: they are not available on Windows yet.\n"},
+	} {
+		fd := newFakeDaemon(t)
+		fd.goos = goos
+		fd.reply(ipc.MethodOffersList, ipc.GateAllowWhenKilled, ipc.OffersListResult{})
+		fd.reply(ipc.MethodManagedList, ipc.GateAllowWhenKilled, ipc.ManagedListResult{})
+		fd.start()
+		for i, args := range [][]string{{"offers"}, {"offers", "list"}, {"offers", "list", "mac"}, {"session", "list"}} {
+			if r := fd.run(nil, args...); r.code != 0 || r.stdout != want[i/3] || r.stderr != "" {
+				t.Errorf("%s, %v: %d %q %q", goos, args, r.code, r.stdout, r.stderr)
+			}
+		}
+	}
+
+	// There is none to open or to wait for.
+	fd := newFakeDaemon(t)
+	fd.goos = "windows"
+	fd.start()
+	if r := fd.run(nil, "session", "open", "x"); r.code != 1 || r.stdout != "" || r.stderr != "error: managed sessions are not available on Windows yet\n" {
+		t.Errorf("open: %d %q %q", r.code, r.stdout, r.stderr)
 	}
 }

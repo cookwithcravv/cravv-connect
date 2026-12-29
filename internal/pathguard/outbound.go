@@ -3,6 +3,7 @@
 package pathguard
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -28,12 +29,16 @@ func refuse(format string, args ...any) error {
 
 // Check returns the cleaned absolute real path of a regular file inside
 // projectDir or an extra root. A relative path is taken relative to
-// projectDir. Symlinks are resolved and the result is checked again, so a
-// link cannot lead outside the roots or into a dot-directory. Every refusal
-// wraps core.ErrPathRefused.
+// projectDir. Symlinks (and junctions on Windows) are resolved and the
+// result is checked again, so a link cannot lead outside the roots or into
+// a dot-directory. Every refusal wraps core.ErrPathRefused.
 func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 	if path == "" {
 		return "", nil, refuse("empty path")
+	}
+	// Before anything touches the disk or rewrites the path.
+	if err := refuseSpecial(path); err != nil {
+		return "", nil, err
 	}
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(projectDir, path)
@@ -42,7 +47,8 @@ func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 
 	type root struct{ lexical, real string }
 	var roots []root
-	for _, r := range append([]string{projectDir}, o.extraRoots...) {
+	var projectErr error // why projectDir is not a root
+	for i, r := range append([]string{projectDir}, o.extraRoots...) {
 		if r == "" {
 			continue
 		}
@@ -50,14 +56,17 @@ func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 		if err != nil {
 			continue
 		}
-		real, err := filepath.EvalSymlinks(abs)
+		real, err := RealPath(abs)
 		if err != nil {
+			if i == 0 {
+				projectErr = err
+			}
 			continue
 		}
 		roots = append(roots, root{lexical: abs, real: real})
 	}
 	if len(roots) == 0 {
-		return "", nil, refuse("no project folder registered")
+		return "", nil, noRoots(projectErr)
 	}
 
 	// The path as written must not name a dot-directory or secret file,
@@ -71,13 +80,19 @@ func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 		}
 	}
 
-	real, err := filepath.EvalSymlinks(lexical)
+	real, err := RealPath(lexical)
+	if errors.Is(err, core.ErrPathRefused) {
+		return "", nil, err
+	}
 	if err != nil {
 		return "", nil, refuse("%s cannot be resolved", lexical)
 	}
 	inside := false
 	for _, r := range roots {
-		if rel, ok := within(r.real, real); ok {
+		// filepath.Rel ignores case on Windows, where a folder can still be
+		// case-sensitive. Real paths are spelled as on disk, so compare them
+		// exactly; elsewhere the prefix always matches.
+		if rel, ok := within(r.real, real); ok && strings.HasPrefix(real, r.real) {
 			if err := checkComponents(rel); err != nil {
 				return "", nil, err
 			}
@@ -89,17 +104,27 @@ func (o *Outbound) Check(projectDir, path string) (string, os.FileInfo, error) {
 		return "", nil, refuse("%s is outside the project folder and allowed paths", lexical)
 	}
 
-	fi, err := os.Stat(real)
+	fi, regular, err := inspect(real)
 	if err != nil {
 		return "", nil, refuse("%s cannot be read", lexical)
 	}
-	if !fi.Mode().IsRegular() {
+	if !regular {
 		return "", nil, refuse("%s is not a regular file", lexical)
 	}
 	if fi.Size() > core.MaxFileBytes {
 		return "", nil, refuse("%s is larger than 100 MB", lexical)
 	}
 	return real, fi, nil
+}
+
+// noRoots is the refusal when no folder may be sent from. RealPath refuses a
+// folder only on Windows (a network share, for example); then that is the reason.
+func noRoots(projectErr error) error {
+	if !errors.Is(projectErr, core.ErrPathRefused) {
+		return refuse("no project folder registered")
+	}
+	why := strings.TrimPrefix(projectErr.Error(), core.ErrPathRefused.Error()+": ")
+	return refuse("files cannot be sent from this project folder: %s; it must be on a local drive of this PC", why)
 }
 
 // within reports whether target is root itself or below it, and returns the

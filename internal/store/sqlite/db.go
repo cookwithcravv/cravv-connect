@@ -7,15 +7,18 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 )
 
@@ -25,7 +28,7 @@ type DB struct {
 	sql *sql.DB
 }
 
-// Open opens (creating if needed) the database at path with mode 0600,
+// Open opens (creating if needed) the database at path as a private file,
 // enables WAL, a 5 s busy timeout and foreign keys, and applies migrations.
 // The pool is limited to one connection: every transaction is serialized
 // inside the process, which makes read-check-write transactions atomic and
@@ -41,15 +44,24 @@ func Open(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: resolve path: %w", err)
 	}
-	f, err := os.OpenFile(abs, os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := privfile.OpenFile(abs, os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return nil, fmt.Errorf("store: create db file: %w", err)
 	}
 	if err := f.Close(); err != nil {
 		return nil, fmt.Errorf("store: create db file: %w", err)
 	}
-	if err := os.Chmod(abs, 0o600); err != nil {
+	if err := privfile.Protect(abs); err != nil {
 		return nil, fmt.Errorf("store: chmod db file: %w", err)
+	}
+	if runtime.GOOS == "windows" {
+		// SQLite's own files hold the same data. New ones inherit the private
+		// folder's access list; these may be from before it was private.
+		for _, p := range []string{abs + "-wal", abs + "-shm"} {
+			if err := privfile.Protect(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("store: protect db file: %w", err)
+			}
+		}
 	}
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(5000)")
@@ -61,8 +73,7 @@ func Open(path string) (*DB, error) {
 	// between our read and our write, and we never hit SQLITE_BUSY halfway
 	// through a transaction (busy_timeout covers the BEGIN instead).
 	q.Add("_txlock", "immediate")
-	dsn := (&url.URL{Scheme: "file", Path: abs, RawQuery: q.Encode()}).String()
-	sdb, err := sql.Open("sqlite", dsn)
+	sdb, err := sql.Open("sqlite", fileURL(runtime.GOOS, abs, q.Encode()))
 	if err != nil {
 		return nil, fmt.Errorf("store: open: %w", err)
 	}
@@ -74,6 +85,18 @@ func Open(path string) (*DB, error) {
 		return nil, err
 	}
 	return &DB{sql: sdb}, nil
+}
+
+// fileURL is SQLite's file: URL for the absolute path abs. On Windows the
+// path starts with a drive letter, which SQLite wants as /C:/folder/file.
+func fileURL(goos, abs, query string) string {
+	if goos == "windows" {
+		abs = strings.ReplaceAll(abs, `\`, "/")
+		if !strings.HasPrefix(abs, "/") { // a network path already does
+			abs = "/" + abs
+		}
+	}
+	return (&url.URL{Scheme: "file", Path: abs, RawQuery: query}).String()
 }
 
 // Close closes the underlying database.

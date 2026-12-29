@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -246,7 +247,7 @@ func TestSetupFirstMachine(t *testing.T) {
 	}
 	for _, want := range []string{
 		"\n== Relay ==\n", "\n== This machine ==\nInitialized cravv-connect in ",
-		"\n== Daemon ==\nDaemon installed as a login service and started.\n",
+		"\n== Daemon ==\n" + daemonInstalled,
 		"Connected to the relay https://relay.example.com.\n",
 		"\n== Agents ==\n", "Installed cravv-connect for claude. Restart it so it loads the MCP server.\n",
 		"codex: not found on this machine, skipped.\n",
@@ -314,7 +315,7 @@ func TestSetupStartsLANRelay(t *testing.T) {
 		t.Fatalf("started %v", r.sys.started)
 	}
 	s := r.sys.started[0]
-	if s.bin != "/usr/local/bin/cravv-relay" || !slices.Equal(s.args, []string{"-addr", "0.0.0.0:8787", "-origin", "http://alices-mac.local:8787"}) {
+	if s.bin != filepath.FromSlash("/usr/local/bin/cravv-relay") || !slices.Equal(s.args, []string{"-addr", "0.0.0.0:8787", "-origin", "http://alices-mac.local:8787"}) {
 		t.Fatalf("started %s %q", s.bin, s.args)
 	}
 	token, ok := strings.CutPrefix(strings.Join(s.env, ""), "CRAVV_RELAY_ADMIN_TOKEN=")
@@ -327,7 +328,7 @@ func TestSetupStartsLANRelay(t *testing.T) {
 	if cfg := r.config(t); cfg.RelayURL != "http://alices-mac.local:8787" {
 		t.Fatalf("relay %q", cfg.RelayURL)
 	}
-	if !strings.HasSuffix(s.logPath, "/relay.log") || !strings.Contains(r.out.String(), "Started a LAN test relay at http://alices-mac.local:8787 (log: ") {
+	if filepath.Base(s.logPath) != "relay.log" || !strings.Contains(r.out.String(), "Started a LAN test relay at http://alices-mac.local:8787 (log: ") {
 		t.Fatalf("log %s\n%s", s.logPath, r.out.String())
 	}
 	if slices.Contains(r.prompt.asked, "password: Relay admin token (only for the relay's first machine; press Enter if another machine is already on it): ") {
@@ -403,7 +404,7 @@ func TestSetupLANRelayProblems(t *testing.T) {
 	r.sys.resolves = map[string][]string{"mac.local": {"192.168.1.10"}}
 	r.sys.startErr = &fs.PathError{Op: "fork/exec", Path: "/usr/local/bin/cravv-relay", Err: fs.ErrNotExist}
 	r.prompt.lines = []string{""}
-	if code := r.run(); code != 1 || r.errb.String() != "error: cravv-relay was not found next to cravv-connect (/usr/local/bin/cravv-relay); install it from the release archive, or enter a relay URL\n" {
+	if code := r.run(); code != 1 || r.errb.String() != "error: cravv-relay was not found next to cravv-connect ("+filepath.FromSlash("/usr/local/bin/cravv-relay")+"); install it from the release archive, or enter a relay URL\n" {
 		t.Fatalf("missing binary: %d %q", code, r.errb.String())
 	}
 	r.notConfigured(t)
@@ -436,7 +437,8 @@ func TestSetupRerunOffersMissingSteps(t *testing.T) {
 		t.Fatalf("stdout\n%s", out)
 	}
 	wantAsked := []string{
-		"line: The daemon is not running. Install it as a login service and start it? (Y/n)",
+		onWindows("line: The daemon is not running. Start it now and whenever you sign in to Windows? (Y/n)",
+			"line: The daemon is not running. Install it as a login service and start it? (Y/n)"),
 		"line: Add cravv-connect to claude? (Y/n)",
 		"line: Pair a device now? (y/N)",
 	}
@@ -702,5 +704,49 @@ func TestSetupSkipsCurrentAgentsAndUpdatesOlderOnes(t *testing.T) {
 		if !slices.Equal(r.prompt.asked, []string{"line: Pair a device now? (y/N)"}) && !slices.Equal(r.prompt.asked, []string{"line: Pair a device now? (Y/n)"}) {
 			t.Fatalf("%+v: asked %q", tc, r.prompt.asked)
 		}
+	}
+}
+
+// On Windows with only the VS Code extension there is no claude command:
+// setup installs the rest, prints the MCP entry to add by hand and goes on.
+// Elsewhere a missing claude command still ends setup.
+func TestSetupWithoutTheClaudeCommand(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		code int
+	}{{"windows", 0}, {"darwin", 1}} {
+		t.Run(tc.goos, func(t *testing.T) {
+			r := newSetupRig(t, connected)
+			r.configure(t, "https://relay.example.com")
+			r.daemon.up()
+			home := t.TempDir()
+			if err := os.Mkdir(filepath.Join(home, ".claude"), 0o700); err != nil { // Claude Code is here
+				t.Fatal(err)
+			}
+			r.env.Agents = install.NewRegistry(&install.Claude{Home: home, GOOS: tc.goos,
+				LookPath: func(string) (string, error) { return "", errors.New("not found") }}, r.codex)
+			r.env.Executable = func() (string, error) { return `C:\Users\a\cravv-connect.exe`, nil }
+			if code := r.run("--yes"); code != tc.code {
+				t.Fatalf("code %d stderr %s", code, r.errb.String())
+			}
+			out := r.out.String()
+			if tc.code != 0 {
+				if !strings.Contains(r.errb.String(), "claude CLI not found on PATH; install Claude Code first") || strings.Contains(out, "mcpServers") {
+					t.Fatalf("stderr %s\n%s", r.errb.String(), out)
+				}
+				return
+			}
+			for _, want := range []string{`%USERPROFILE%\.claude.json`, `"mcpServers"`, `"command": "C:\\Users\\a\\cravv-connect.exe"`, "Setup is complete."} {
+				if !strings.Contains(out, want) {
+					t.Errorf("output lacks %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "Installed cravv-connect for claude") {
+				t.Errorf("claims a complete install:\n%s", out)
+			}
+			if _, err := os.Stat(filepath.Join(home, ".claude", "skills", "cravv", "SKILL.md")); err != nil {
+				t.Error(err)
+			}
+		})
 	}
 }

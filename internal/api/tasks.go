@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
@@ -16,8 +17,8 @@ func (h *handlers) registerTasks(s *ipc.Server) {
 	s.Register(ipc.MethodTaskUpdate, ipc.Typed(h.taskUpdate), ipc.GateShared)
 	s.Register(ipc.MethodTaskComplete, ipc.Typed(h.taskComplete), ipc.GateShared)
 	s.Register(ipc.MethodTaskFail, ipc.Typed(h.taskFail), ipc.GateShared)
-	s.Register(ipc.MethodApprovalsList, ipc.Typed(h.approvalsList), ipc.GateUnlock)
-	s.Register(ipc.MethodApprovalsDecide, ipc.Typed(h.approvalsDecide), ipc.GateUnlock)
+	approvable(s, ipc.MethodApprovalsList, h.approvalsList, ipc.GateUnlock)
+	approvable(s, ipc.MethodApprovalsDecide, h.approvalsDecide, ipc.GateUnlock)
 }
 
 func (h *handlers) taskCreate(ctx context.Context, cs *ipc.ConnState, p ipc.TaskCreateParams) (any, error) {
@@ -89,7 +90,8 @@ func (h *handlers) taskResult(ctx context.Context) func(store.Task, error) (any,
 	}
 }
 
-func (h *handlers) approvalsList(ctx context.Context, _ *ipc.ConnState, _ ipc.Empty) (any, error) {
+func (h *handlers) approvalsList(ctx context.Context, cs *ipc.ConnState, _ ipc.Empty) (any, error) {
+	kills := h.p.Control.Kills() // before: a kill from here on ends the follow-up
 	tasks, err := h.p.Tasks.Approvals(ctx)
 	if err != nil {
 		return nil, err
@@ -98,6 +100,14 @@ func (h *handlers) approvalsList(ctx context.Context, _ *ipc.ConnState, _ ipc.Em
 	for _, t := range tasks {
 		out.Tasks = append(out.Tasks, h.approvalView(ctx, t))
 	}
+	if ipc.Granted(ctx, cs) {
+		// Who may see the list may deny what is on it. Approving a task needs
+		// an approval that shows that task.
+		cs.AllowCalls(ipc.MethodApprovalsDecide, func(canonical json.RawMessage) bool {
+			var p ipc.ApprovalsDecideParams
+			return h.p.Control.Kills() == kills && json.Unmarshal(canonical, &p) == nil && !p.Approve
+		}, core.UnlockTTL)
+	}
 	return out, nil
 }
 
@@ -105,5 +115,5 @@ func (h *handlers) approvalsDecide(ctx context.Context, cs *ipc.ConnState, p ipc
 	if err := required("task_id", p.TaskID); err != nil {
 		return nil, err
 	}
-	return nil, h.p.Tasks.Decide(ctx, p.TaskID, p.Approve, cs.Unlocked())
+	return nil, h.p.Tasks.Decide(ctx, p.TaskID, p.Approve, ipc.Authorized(ctx, cs))
 }

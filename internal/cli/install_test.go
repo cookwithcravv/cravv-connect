@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -125,13 +126,19 @@ func TestDaemonInstallCommands(t *testing.T) {
 	}
 	setup := &fakeSetup{}
 	env.ServiceSetup = setup
-	if code := Main([]string{"daemon", "install"}, env); code != 0 || setup.installed != "/usr/local/bin/cravv-connect" ||
-		!strings.HasPrefix(out.String(), "Daemon installed as a login service and started.\n") {
-		t.Fatalf("%q", out.String())
+	// The texts of macOS and Linux; signin_test.go has those of Windows.
+	if err := installDaemon(context.Background(), env, "darwin"); err != nil || setup.installed != "/usr/local/bin/cravv-connect" ||
+		out.String() != "Daemon installed as a login service and started.\n" {
+		t.Fatalf("%v %q", err, out.String())
 	}
 	out.Reset()
-	if code := Main([]string{"daemon", "uninstall"}, env); code != 0 || setup.removed == "" || out.String() != "Daemon service removed.\n" {
-		t.Fatalf("%q", out.String())
+	if err := installDaemon(context.Background(), env, "linux"); err != nil ||
+		!strings.HasPrefix(out.String(), "Daemon installed as a login service and started.\nOn a headless Linux box") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	out.Reset()
+	if err := uninstallDaemon(context.Background(), env, "darwin"); err != nil || setup.removed == "" || out.String() != "Daemon service removed.\n" {
+		t.Fatalf("%v %q", err, out.String())
 	}
 }
 
@@ -155,17 +162,37 @@ func TestDaemonInstallRefusesTemporaryBinary(t *testing.T) {
 	}
 }
 
+func TestIsTemporaryBinary(t *testing.T) {
+	for _, c := range []struct {
+		goos, bin string
+		want      bool
+	}{
+		{"windows", `C:\Users\me\AppData\Local\go-build\ab\cravv-connect.exe`, true},
+		{"windows", `D:\tmp\GO-BUILD1234\b001\exe\cravv-connect.exe`, true},
+		{"windows", `D:/tmp/go-build1234/b001/exe/cravv-connect.exe`, true},
+		{"windows", `C:\Users\me\AppData\Local\Programs\cravv-connect\cravv-connect.exe`, false},
+		{"darwin", "/Users/me/Library/Caches/go-build/ab/cravv-connect", true},
+		{"darwin", "/usr/local/bin/cravv-connect", false},
+		{"linux", `/home/me/a\go-build/cravv-connect`, false}, // one folder with an odd name
+		{runtime.GOOS, filepath.Join(os.TempDir(), "x", "cravv-connect"), true},
+	} {
+		if got := isTemporaryBinary(c.goos, c.bin); got != c.want {
+			t.Errorf("isTemporaryBinary(%s, %s) = %v, want %v", c.goos, c.bin, got, c.want)
+		}
+	}
+}
+
 // A service that does not come up is reported, with where to look.
 func TestDaemonInstallReportsDaemonNotStarting(t *testing.T) {
 	old := installWait
 	installWait = 200 * time.Millisecond
 	t.Cleanup(func() { installWait = old })
 	fd := newFakeDaemon(t) // never started: nothing answers on the socket
-	env, _, errb := fd.env(&fakePrompter{}, "")
+	env, _, _ := fd.env(&fakePrompter{}, "")
 	env.ServiceSetup = &fakeSetup{}
 	env.Executable = func() (string, error) { return "/usr/local/bin/cravv-connect", nil }
-	if code := Main([]string{"daemon", "install"}, env); code != 1 ||
-		!strings.Contains(errb.String(), "did not answer") || !strings.Contains(errb.String(), "daemon.log") {
-		t.Fatalf("code %d stderr %q", code, errb.String())
+	if err := installDaemon(context.Background(), env, "darwin"); err == nil ||
+		!strings.Contains(err.Error(), "did not answer") || !strings.Contains(err.Error(), "daemon.log") {
+		t.Fatalf("installDaemon = %v", err)
 	}
 }

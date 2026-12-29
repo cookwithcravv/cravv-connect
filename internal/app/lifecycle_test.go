@@ -13,6 +13,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/daemon"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 )
@@ -26,7 +27,7 @@ func shortPaths(t *testing.T) config.Paths {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return config.Paths{
 		Home: dir, Config: filepath.Join(dir, "config.toml"), DB: filepath.Join(dir, "store.db"),
-		Audit: filepath.Join(dir, "audit.log"), Socket: filepath.Join(dir, "d.sock"),
+		Audit: filepath.Join(dir, "audit.log"), Socket: config.SocketPath(dir),
 		Files: filepath.Join(dir, "files"), Log: filepath.Join(dir, "daemon.log"),
 	}
 }
@@ -88,7 +89,7 @@ func TestPIDCleanupLeavesSomeoneElsesFile(t *testing.T) {
 func TestDaemonShutdownStopsServe(t *testing.T) {
 	paths := shortPaths(t)
 	d, err := daemon.New(daemon.Options{
-		Paths: paths, Config: config.Config{DeviceName: "x"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester",
+		Paths: paths, Config: config.Config{DeviceName: "x"}, Verifier: auth.Fake{Password: "pw"}, Username: "tester", Hello: hello.Off{},
 		IdentityStore: func(s store.SettingsStore) daemon.IdentityStore { return daemon.SettingsIdentityStore{Settings: s} },
 	})
 	if err != nil {

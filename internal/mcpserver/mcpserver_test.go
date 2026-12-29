@@ -6,14 +6,18 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/config"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
+	"github.com/cookwithcravv/cravv-connect/internal/present"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile/privtest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -22,6 +26,7 @@ type daemonFake struct {
 	t        *testing.T
 	srv      *ipc.Server
 	sock     string
+	goos     string // the agent's system when a test's Options do not say
 	mu       sync.Mutex
 	regs     []ipc.SessionRegisterParams
 	sessions []string
@@ -35,7 +40,7 @@ func newDaemonFake(t *testing.T) *daemonFake {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	d := &daemonFake{t: t, srv: ipc.NewServer(ipc.Options{}), sock: filepath.Join(dir, "d.sock")}
+	d := &daemonFake{t: t, srv: ipc.NewServer(ipc.Options{}), sock: config.SocketPath(dir)}
 	d.srv.Register(ipc.MethodSessionRegister, ipc.Typed(func(_ context.Context, cs *ipc.ConnState, p ipc.SessionRegisterParams) (any, error) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
@@ -95,6 +100,9 @@ func connectWith(t *testing.T, d *daemonFake, clientName string, opts Options, c
 	ctx := context.Background()
 	opts.Dial = func(ctx context.Context) (Conn, error) { return ipc.DialContext(ctx, d.sock) }
 	opts.ProjectDir, opts.Version, opts.AgentSession = "/work/glow-v2", "test", "chat-1"
+	if opts.GOOS == "" {
+		opts.GOOS = d.goos
+	}
 	srv, sess := New(opts)
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(ctx, st, nil)
@@ -515,21 +523,20 @@ func TestShareWritesAPrivateWakeFile(t *testing.T) {
 	cs, sess := connectWith(t, d, "claude-code", Options{WakeDir: dir, ListenerProgram: "/opt/my tools/cravv-connect"}, nil, "")
 	text, isErr := callTool(t, cs, "session_share", map[string]any{"name": "lead"})
 	var out shareOut
-	if err := json.Unmarshal([]byte(text), &out); isErr || err != nil || strings.Contains(text, "WAKE-SECRET") || out.WakeToken != "" || out.Next != ListenerNext {
+	if err := json.Unmarshal([]byte(text), &out); isErr || err != nil || strings.Contains(text, "WAKE-SECRET") || out.WakeToken != "" || !strings.HasPrefix(out.Next, present.ForOS(ListenerNext, runtime.GOOS)) {
 		t.Fatalf("share output %v %q", isErr, text)
 	}
 	prefix := "'/opt/my tools/cravv-connect' listen --wake-file "
+	if runtime.GOOS == "windows" {
+		prefix = `powershell -NoProfile -NonInteractive -Command "& '/opt/my tools/cravv-connect' 'listen' '--wake-file' '`
+	}
 	path, ok := strings.CutPrefix(out.Listener, prefix)
+	path = filepath.FromSlash(strings.Trim(path, `'"`))
 	if !ok || filepath.Dir(path) != dir {
 		t.Fatalf("listener %q", out.Listener)
 	}
-	fi, err := os.Stat(path)
-	if err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("wake file %v %v", fi, err)
-	}
-	if di, err := os.Stat(dir); err != nil || di.Mode().Perm() != 0o700 {
-		t.Fatalf("wake dir %v %v", di, err)
-	}
+	privtest.Private(t, path)
+	privtest.Private(t, dir)
 	if b, _ := os.ReadFile(path); string(b) != "WAKE-SECRET\n" {
 		t.Fatalf("wake file holds %q", b)
 	}

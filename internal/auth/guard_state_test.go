@@ -56,13 +56,13 @@ func TestGuardLockoutSurvivesRestart(t *testing.T) {
 	st := newMemState()
 	clk := core.NewFakeClock(t0)
 	g, _ := stateGuard(st, clk)
-	for i := 0; i < core.LockoutFailures; i++ {
+	for i := 0; i < limitFails; i++ {
 		g.Check("wrong")
 	}
-	if st.m[stateKeyFails] != strconv.Itoa(core.LockoutFailures) {
+	if st.m[stateKeyFails] != strconv.Itoa(limitFails) {
 		t.Fatalf("persisted fails = %q", st.m[stateKeyFails])
 	}
-	wantUntil := strconv.FormatInt(t0.Add(core.LockoutDuration).UnixMilli(), 10)
+	wantUntil := strconv.FormatInt(t0.Add(limitLock).UnixMilli(), 10)
 	if st.m[stateKeyLockedUntil] != wantUntil {
 		t.Fatalf("persisted locked_until = %q, want %q", st.m[stateKeyLockedUntil], wantUntil)
 	}
@@ -76,7 +76,7 @@ func TestGuardLockoutSurvivesRestart(t *testing.T) {
 	if cv2.calls != 0 {
 		t.Fatal("locked guard reached the verifier")
 	}
-	clk.Advance(core.LockoutDuration)
+	clk.Advance(limitLock)
 	if err := g2.Check("correct horse"); err != nil {
 		t.Fatalf("after expiry err = %v", err)
 	}
@@ -89,7 +89,7 @@ func TestGuardFailureCountSurvivesRestart(t *testing.T) {
 	st := newMemState()
 	clk := core.NewFakeClock(t0)
 	g, _ := stateGuard(st, clk)
-	for i := 0; i < core.LockoutFailures-1; i++ {
+	for i := 0; i < limitFails-1; i++ {
 		g.Check("wrong")
 	}
 	g2, _ := stateGuard(st, clk)
@@ -126,7 +126,7 @@ func TestGuardCapsPersistedLockout(t *testing.T) {
 	st.m[stateKeyLockedUntil] = strconv.FormatInt(t0.Add(365*24*time.Hour).UnixMilli(), 10)
 	clk := core.NewFakeClock(t0)
 	g, _ := stateGuard(st, clk)
-	clk.Advance(core.LockoutDuration)
+	clk.Advance(limitLock)
 	if err := g.Check("correct horse"); err != nil {
 		t.Fatalf("a lockout beyond LockoutDuration was honored: %v", err)
 	}

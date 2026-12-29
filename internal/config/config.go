@@ -6,6 +6,7 @@ package config
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/cookwithcravv/cravv-connect/internal/auth"
 	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 )
 
 // Config is the user-editable configuration.
@@ -52,7 +54,7 @@ func (p Paths) LocalBlobs() string {
 const EnvHome = "CRAVV_HOME"
 
 // ResolvePaths returns the paths under $CRAVV_HOME or ~/.cravv-connect,
-// creating the directory with mode 0700 (and tightening it if it exists).
+// creating the directory private (and tightening it if it exists).
 func ResolvePaths() (Paths, error) {
 	home := os.Getenv(EnvHome)
 	if home == "" {
@@ -66,10 +68,10 @@ func ResolvePaths() (Paths, error) {
 	if err != nil {
 		return Paths{}, fmt.Errorf("config: state directory: %w", err)
 	}
-	if err := os.MkdirAll(home, 0o700); err != nil {
+	if err := privfile.EnsureDir(home); err != nil {
 		return Paths{}, fmt.Errorf("config: create %s: %w", home, err)
 	}
-	if err := os.Chmod(home, 0o700); err != nil {
+	if err := privfile.Protect(home); err != nil {
 		return Paths{}, fmt.Errorf("config: chmod %s: %w", home, err)
 	}
 	return Paths{
@@ -77,7 +79,7 @@ func ResolvePaths() (Paths, error) {
 		Config: filepath.Join(home, "config.toml"),
 		DB:     filepath.Join(home, "store.db"),
 		Audit:  filepath.Join(home, "audit.log"),
-		Socket: filepath.Join(home, "daemon.sock"),
+		Socket: SocketPath(home),
 		Files:  filepath.Join(home, "files"),
 		Log:    filepath.Join(home, "daemon.log"),
 	}, nil
@@ -173,7 +175,7 @@ func validate(c Config, set map[string]bool, path string) error {
 	return nil
 }
 
-// Save writes c to p.Config atomically with mode 0600.
+// Save writes c to p.Config atomically as a private file.
 func Save(p Paths, c Config) error {
 	var b strings.Builder
 	b.WriteString("# cravv-connect configuration\n")
@@ -188,12 +190,12 @@ func Save(p Paths, c Config) error {
 			fmt.Fprintf(&b, "%s = %d\n", key, f.Int())
 		}
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(p.Config), ".config-*.toml")
+	tmp, err := privfile.OpenFile(filepath.Join(filepath.Dir(p.Config), ".config-"+rand.Text()+".toml"), os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return fmt.Errorf("config: save: %w", err)
 	}
 	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o600); err != nil {
+	if err := privfile.ProtectOpen(tmp); err != nil {
 		tmp.Close()
 		return fmt.Errorf("config: save: %w", err)
 	}

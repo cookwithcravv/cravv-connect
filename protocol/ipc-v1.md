@@ -22,9 +22,18 @@ daemon's registry and checked by `TestIPCDocMatchesRegistry` in `e2e/`.
   the peer credentials of every accepted connection (`LOCAL_PEERCRED` on
   macOS, `SO_PEERCRED` on Linux) and closes it at once unless the connecting
   process runs as the daemon's UID.
+- **Named pipe (Windows):** a byte-mode pipe called
+  `\\.\pipe\cravv-connect-<32 hex>` takes the place of the socket. The hex is
+  the first 16 bytes of SHA-256 over the user's SID, a zero byte and the
+  lower-cased state directory, as Windows itself spells it (short names,
+  junctions and links resolved). The pipe belongs to the user, who is the only
+  one with access, and refuses clients from other machines. The daemon also
+  checks the user of the client's process. A client checks who owns the pipe
+  before it sends anything: any user can create a pipe under a free name.
 - **Startup:** the daemon removes a stale socket left by a crash, refuses to
   replace anything that is not a socket, and refuses to start when another
-  daemon answers on it.
+  daemon answers on it. A pipe leaves nothing behind; the daemon refuses to
+  start when anything holds its name.
 - **Startup and stop:** the daemon writes `$CRAVV_HOME/daemon.pid` only after
   it owns the socket, and on exit removes it only if it still holds its own
   pid. `daemon.shutdown` stops it; `cravv-connect daemon stop` uses that and
@@ -55,6 +64,10 @@ A client that cannot connect reports:
 ```text
 daemon not running: run `cravv-connect daemon start`
 ```
+
+On Windows it says something else when the pipe exists: nothing answers on it,
+or this program may not use it. A program with administrator rights that a
+daemon without them refuses is told to use a normal terminal.
 
 ## 2. Messages
 
@@ -189,7 +202,8 @@ Each method has a gate, checked before the handler in this order:
 4. **shared session:** a session shared on this connection (or bound by a
    run token) that the daemon still binds to it, otherwise `not_shared`.
 5. **password:** `auth.unlock` must have succeeded on this connection within
-   the last 10 minutes, otherwise `auth_required`.
+   the last 10 minutes, or this very request was approved with Windows
+   Hello (section 4.1), otherwise `auth_required`.
 
 The daemon checks the password again inside every human-only action, so a
 missing gate fails with `auth_required` instead of opening it: accepting a
@@ -216,6 +230,91 @@ to the audit log (never the password); an empty password fails with
 `bad_password` without being counted. A binary built without cgo has no
 PAM and fails every unlock with `auth_unavailable`.
 
+On Windows the password is checked with a logon on the user's own account
+(`pam_service` is `windows`). There 2 wrong passwords in a row lock the check
+for 30 minutes, and no random password is tried at startup, because each
+would be a failed logon on the account.
+
+### 4.1 One-shot approvals
+
+On Windows a person can approve one call with Windows Hello instead of the
+password. Everywhere else these methods answer `hello_unavailable`.
+
+1. The client calls `approval.start` with the method and params of the call
+   it is about to make. The daemon shows a Windows Hello prompt that says, in
+   its own words, what that call would do, and returns a 4-digit `number`.
+   The client shows the number. The prompt starts with the same one, so the
+   person can cancel a prompt that something else caused. What somebody else
+   wrote (a task, a note) comes last and runs to the end of the prompt.
+2. `approval.wait` waits for the answer: `{}` when the person approved.
+3. The client makes the call on the same connection within 1 minute.
+
+`approval.cancel` withdraws an open prompt, or takes back an approval that was
+given and not used.
+
+- **What counts is the canonical form** of the params: decoded into the
+  method's own type and encoded again. The prompt, the approval and the call
+  all use it. `approval.start` refuses a key it does not know, one in another
+  case and one that comes twice (`bad_request`).
+- An approval is for one connection, one method and those exact params. It is
+  used once, and it never opens the 10-minute password window.
+  `approval.start` closes that window if it was open on the connection;
+  `pair.await` for a pairing started in it works until it would have ended.
+- When the call comes, the daemon builds the text again. If it is not the
+  text the person saw (a machine was renamed, a folder now leads elsewhere),
+  the call fails with `approval_changed`. The call runs with what the prompt
+  named: the folder with its links followed, the machine's ID in place of its
+  alias, the very session that had the name.
+- **The kill switch ends approvals.** One from before a `kill` fails with
+  `approval_changed`, also after a `resume`, and so do its follow-ups with
+  `auth_required`. A prompt that is open is withdrawn. `resume` can only be approved while the switch is on.
+- **Methods that can be approved:** `pair.start`, `join.start`,
+  `pair.finalize`, `approvals.list`, `approvals.decide`, `link.decide` (to
+  accept), `link.permit`, `link.connect_as`, `allow_path.add`, `resume` and
+  `reset_identity`.
+- **Follow-ups.** After an approved `pair.start`, `pair.await` works on that
+  connection for that pairing. After an approved `approvals.list`,
+  `approvals.decide` with `approve: false` works on that connection for 10
+  minutes. `pair.finalize`, and each task that is approved, need their own.
+- **Order.** The number, then in the daemon's own words what is asked, the
+  machine (alias and short ID), the link and its level, the session, and the
+  names of a task's files. Then `The task says, up to the end of this prompt:`
+  and the text itself. Nothing follows it, so it needs no quotes, and whatever
+  it says stands behind the daemon's words.
+- **What cannot be shown exactly is refused.** The text is shown as it is.
+  Only a line break shows as ` ⏎ `, and line breaks before and after the text
+  are left out. These fail with `hello_too_long`: a text longer than 280
+  characters, a prompt longer than 600 in all, and a text that already has a
+  sign for a line break, or has a tab, two spaces in a row, a space at the
+  start or end of a line, characters a person cannot see, letters written from
+  right to left, more than 3 accents on one character, two quotation marks
+  next to each other, a quotation mark other than `"`, `'`, the backtick and
+  `’`, or U+FE0F more than once or after anything but a symbol. A folder path
+  stands in quotes and may have no quotation mark but a `'` inside a word
+  (`O'Brien`). The names of a task's files follow the same rule. They stand
+  before the text, so they may only have letters of any script, digits, spaces
+  and usual ASCII punctuation, but no colon and no full stop before a space.
+  When one
+  cannot be shown, or they do not fit, the prompt says how many files there
+  are and that they are not shown.
+- A task refused this way needs the password. A person who only knows their
+  PIN cannot approve it on that PC.
+- **Limits.** One prompt at a time (`hello_busy`), open for at most 2
+  minutes. Prompts with a number and prompts for a chat (`review.hello`) are
+  counted separately, so nothing a chat or a paired machine does blocks the
+  first kind. After 3 of one kind in a row that were not approved, that kind
+  gets `hello_blocked` for 15 minutes. Closing the connection withdraws its prompt. That does not
+  count as one of the 3, but the next prompt waits 5 seconds (`hello_busy`),
+  which holds for both kinds, and 5 such prompts within 15 minutes block their
+  kind for 15 minutes too. The
+  limits survive a daemon restart, and a prompt that a restart cut off counts
+  as withdrawn. How each prompt ended is written to the audit log
+  (`hello_prompt`), without its text, and refused ones at most once a minute
+  per reason.
+- Only a human connection (section 3.1) may ask, never a managed run.
+- A link accepted or raised this way has `authority` `hello` in the audit
+  log, not `password`.
+
 ## 5. Methods
 
 "Gate" is what the connection needs (section 4): `registered`,
@@ -228,6 +327,9 @@ run's connection may call it.
 | Method | Gate | While killed | From a managed run |
 |---|---|---|---|
 | `allow_path.add` | password | no | no |
+| `approval.cancel` | nothing | yes | no |
+| `approval.start` | nothing | yes | no |
+| `approval.wait` | nothing | yes | no |
 | `approvals.decide` | password | no | no |
 | `approvals.list` | password | no | no |
 | `audit.read` | nothing | yes | no |
@@ -267,6 +369,7 @@ run's connection may call it.
 | `resume` | password | yes | no |
 | `review.code` | shared session | no | no |
 | `review.decide` | shared session | no | no |
+| `review.hello` | shared session | no | no |
 | `review.list` | shared session | no | no |
 | `session.close` | shared session | no | no |
 | `session.listen` | nothing | no | no |
@@ -302,8 +405,8 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | Method | Params | Result |
 |---|---|---|
 | `session.register` | `{agent, project_dir, pid}` | `{name}` |
-| `session.share` | `{name, purpose?, visibility?, agent_session?}` | `{session: SharedSessionView, wake_token, reattach_token, resumed?}` |
-| `session.reattach` | `{reattach_token, agent_session?}` | `SharedSessionView` |
+| `session.share` | `{name, purpose?, visibility?, agent_session?, no_listener?}` | `{session: SharedSessionView, wake_token, reattach_token, resumed?}` |
+| `session.reattach` | `{reattach_token, agent_session?, no_listener?}` | `SharedSessionView` |
 | `session.close` | `{}` | `{}` |
 | `session.set` | `{purpose?, visibility?}` | `SharedSessionView` |
 | `session.listen` | `{wake_token, timeout_s?}` | `ListenResult` |
@@ -311,7 +414,10 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 
 - **`session.share`** fails with `bad_request` when this connection already
   shares an open session or the name is taken (section 3.2: an away session
-  of the same agent and folder is taken over instead).
+  of the same agent and folder is taken over instead). `no_listener`, here
+  and in `session.reattach`, says that the chat has no listener command (on
+  Windows some paths have no form that works in every shell): its hooks then
+  name `wait_for_message` instead of the listener.
 - **`session.close`** closes the session and every link it has
   (`link.closed{session_closed}` to each peer); pending requests to it are
   rejected. A listener waiting on the session exits with a line saying the
@@ -388,6 +494,7 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | `review.list` | `{}` | `{items: [ReviewItemView]}` |
 | `review.decide` | `{item, accept, permission?, code?}` | `{item, outcome, link, permission?}` |
 | `review.code` | `{item}` | `{}` |
+| `review.hello` | `{item}` | `{item, outcome, link, permission?}` |
 | `hook.counts` | `{cwd, session_id?, event?, stop_hook_active?}` | `{notice, unread, approvals, block?, reason?}` |
 
 - **`inbox.check`** returns the session's unread items (default 50, at
@@ -399,7 +506,8 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
   `timeout_s` passes (0 or less is 50 seconds, at most 600). It returns
   `{"items": []}` on timeout.
 - **`review.list`** is the session's pending decisions: link requests to it
-  and its tasks awaiting approval. At most 6 calls a minute per session
+  and its tasks awaiting approval. Items that the person did not approve in a
+  Windows Hello prompt come last. At most 6 calls a minute per session
   (`rate_limited`).
 - **`review.decide`** applies the human's answer at the chat tier. Without
   `code` it is an answer from the human's elicitation form; with `code`,
@@ -413,6 +521,23 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 - **`review.code`** shows the item's code in a desktop notification; the
   code never travels over IPC. `no_desktop` when this machine shows no
   notifications (every machine but macOS).
+- **`review.hello`** makes the daemon ask the human with a Windows Hello
+  prompt, and waits for the answer. The prompt says what is accepted, from
+  which machine (alias and short ID) and session, the link number and the
+  exact level, then what the other side wrote, up to the end. A link's purpose
+  is the first line of that and its note the rest. It carries no
+  number, because the chat's model controls what the chat shows. Approving
+  accepts the item at the chat tier: a link at the level asked, at most
+  `tasks-ask`, or the one task. Anything else leaves it pending;
+  `review.decide` rejects without a prompt. The limits of section 4.1 apply:
+  `hello_too_long` also when a link's purpose and note together are longer
+  than 280 characters, `hello_cancelled`, `hello_busy`, `hello_blocked`, and
+  `hello_unavailable` everywhere but on Windows. After a prompt that was not
+  approved the session gets no other one for a minute (`hello_busy`). The
+  prompt is withdrawn when its item is decided elsewhere, changes, or its link
+  closes. If the item changed while the
+  prompt was open, or the kill switch was used, nothing is accepted
+  (`approval_changed`, or `bad_transition` when it was decided elsewhere).
 - **`hook.counts`** answers a Claude Code hook for the chat `session_id`
   (or, when that is unknown, the newest open session of `cwd` no chat has
   claimed). `notice` is one line naming only local aliases, link numbers
@@ -477,6 +602,9 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | `peer.unpair` | `{alias}` | `{}` |
 | `peer.alias` | `{alias, new_alias}` | `{}` |
 | `auth.unlock` | `{password}` | `{expires_at}` |
+| `approval.start` | `{method, params?}` | `{id, number}` |
+| `approval.wait` | `{id}` | `{}` |
+| `approval.cancel` | `{id}` | `{}` |
 | `pair.start` | `{}` | `{pending_id, code}` |
 | `pair.await` | `{pending_id}` | `{pending_id, suggested_name, machine_id}` |
 | `join.start` | `{code}` | `{pending_id, suggested_name, machine_id}` |
@@ -490,6 +618,9 @@ whitespace fail with `bad_request`; `result` and `reason` may be empty.
 | `audit.read` | `{limit}` | `{events: [Event]}` |
 | `daemon.shutdown` | `{}` | `{}` |
 
+- **`approval.start`**, **`approval.wait`** and **`approval.cancel`**: section
+  4.1. An `id` works on the connection that got it, once; any other is
+  `not_found`.
 - **`machines`** is `peer.list` under its v2 name, with this machine
   (`local`, section 6.2) first.
 - **`peer.pause`** stops traffic both ways and closes every link with the
@@ -564,6 +695,8 @@ All of these are for human connections only (section 3.1).
   find a `claude` executable (`$CRAVV_CLAUDE`, its `PATH`, the usual
   install places), unless `force` is set.
 - **`offers.remove`** removes the offer and closes its managed sessions.
+- On Windows both fail with `bad_request` "managed sessions are not available
+  on Windows yet".
 - **`managed.open`** holds the session's queue for as long as this
   connection stays open, and returns the command that opens its
   conversation (`claude --resume <id>`) in its folder, and `machine`, the
@@ -675,7 +808,8 @@ claimed it yet, so a slow session and a stuck one look different.
 {"version": "v2.0.0", "machine_id": "...", "device_name": "alice-mbp", "relay_url": "https://...",
  "relay_connected": true, "killed": false, "peers": [PeerView],
  "sessions": ["lead (open)"], "outbox_pending": 0, "outbox_held": 0,
- "inbox_unread": 3, "pending_approvals": 1}
+ "inbox_unread": 3, "pending_approvals": 1,
+ "approval": ["hello", "password"]}
 
 // Event (audit.read)
 {"ts": "...", "type": "link_request", "peer": "machine id", "alias": "gpu-box",
@@ -701,7 +835,9 @@ claimed it yet, so a slow session and a stuck one look different.
   away as `name (state)`, and `inbox_unread` is summed over them.
   `version` is the daemon binary's version (a v1 daemon leaves it out):
   `setup` and `daemon start` restart a running daemon whose version is not
-  their own.
+  their own. `approval` lists how a person can approve things here, best
+  first; it is left out where the password is the only way there is (macOS and
+  Linux).
 - File `state` is `downloading`, `done`, `failed`, `declined`
   (inbound) or `uploading`, `sent`, `failed` (outbound).
 
@@ -717,12 +853,18 @@ claimed it yet, so a slow session and a stuck one look different.
 | `paused_by_peer` | The peer paused this machine |
 | `killed` | The kill switch is on |
 | `auth_required` | The method needs `auth.unlock` on this connection, or the chat tier cannot grant this |
-| `locked` | Too many wrong passwords; wait 15 minutes |
+| `locked` | Too many wrong passwords; wait 15 minutes (30 on Windows) |
 | `bad_password` | Wrong password |
 | `bad_code` | Wrong or expired confirmation code |
 | `code_locked` | Too many wrong codes for this item or session; decide with the password |
 | `no_desktop` | This machine cannot show a confirmation code |
 | `no_decision` | The human did not answer; the item stays pending |
+| `hello_unavailable` | Windows Hello cannot be used on this machine |
+| `hello_cancelled` | The person did not approve the prompt within 2 minutes |
+| `hello_busy` | Another prompt is open, or one was just abandoned |
+| `hello_blocked` | Too many prompts were not approved; use the password or wait 15 minutes |
+| `hello_too_long` | The prompt could not show it in full and exactly; use the password |
+| `approval_changed` | The call would no longer do what the person approved |
 | `rate_limited` | `review.list` more than 6 times a minute |
 | `already_claimed` | Another session claimed the task |
 | `bad_transition` | The task or file is not in a state that allows this |

@@ -1,5 +1,6 @@
 // Package install sets cravv-connect up inside coding agents (Claude Code,
-// Codex) and as a login service (launchd on macOS, systemd on Linux).
+// Codex) and as a login service (launchd on macOS, systemd on Linux,
+// a sign-in entry on Windows).
 package install
 
 import (
@@ -109,7 +110,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
+	tmp, setAccess, err := createTemp(path, perm)
 	if err != nil {
 		return err
 	}
@@ -118,7 +119,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(perm); err != nil {
+	if err := setAccess(); err != nil {
 		tmp.Close()
 		return err
 	}
@@ -126,14 +127,6 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
-}
-
-// shellQuote quotes a path for a shell command line when needed.
-func shellQuote(s string) string {
-	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`!*?[]{}()<>|&;#~") {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func dirExists(p string) bool {

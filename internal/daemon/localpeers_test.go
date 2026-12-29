@@ -165,6 +165,7 @@ func TestOffersRefuseTheLocalMachine(t *testing.T) {
 	d2Peer(t, st, "mac")
 	rules, proj := offerTree(t)
 	svc := NewOfferService(st, offerPeers{LocalPeers{PeerStore: st}}, rules, core.NewFakeClock(d2Epoch), nil)
+	svc.goos = "linux" // on Windows Set and Remove refuse every machine
 	for _, name := range []string{"local", "LOCAL", string(core.LocalA), "Local.B"} {
 		if _, err := svc.Set(ctx, OfferInput{Peer: name, Label: "x", Folder: proj, Permission: core.PermMessages, Force: true}, AuthPassword); !errors.Is(err, core.ErrNotFound) {
 			t.Errorf("Set(%s): %v", name, err)

@@ -31,11 +31,15 @@ func Dial(socketPath string) (*Client, error) {
 }
 
 // DialContext connects to the daemon socket. A missing socket or a refused
-// connection returns ErrDaemonNotRunning.
+// connection returns ErrDaemonNotRunning. On Windows it also refuses a pipe
+// that belongs to another user, before anything is sent, and returns
+// ErrNoAnswer for one that exists but accepts nobody.
 func DialContext(ctx context.Context, socketPath string) (*Client, error) {
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", socketPath)
+	conn, err := dial(ctx, socketPath)
 	if err != nil {
+		if errors.Is(err, ErrForeignPipe) || errors.Is(err, ErrNoAnswer) {
+			return nil, err
+		}
 		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) {
 			return nil, ErrDaemonNotRunning
 		}
@@ -70,6 +74,10 @@ func (c *Client) readLoop() {
 // Done is closed when the connection ends.
 func (c *Client) Done() <-chan struct{} { return c.done }
 
+// ServerPID returns the daemon's process. ok is false where the connection
+// does not tell, which is everywhere but on Windows.
+func (c *Client) ServerPID() (pid int, ok bool) { return serverPID(c.conn) }
+
 // Close closes the connection. The daemon then ends this connection's session.
 func (c *Client) Close() error { return c.conn.Close() }
 
@@ -103,7 +111,7 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 	_, err = c.conn.Write(append(line, '\n'))
 	c.wmu.Unlock()
 	if err != nil {
-		return ErrClosed
+		return c.endErr()
 	}
 
 	var resp Response
@@ -113,7 +121,7 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 		select {
 		case resp = <-ch:
 		default:
-			return ErrClosed
+			return c.endErr()
 		}
 	case <-ctx.Done():
 		c.sendCancel(id)
@@ -128,6 +136,17 @@ func (c *Client) Call(ctx context.Context, method string, params, result any) er
 		}
 	}
 	return nil
+}
+
+// endErr says why the connection ended: ErrClosed, unless the connection
+// knows that the daemon refused this process.
+func (c *Client) endErr() error {
+	if r, ok := c.conn.(interface{ refused() error }); ok {
+		if err := r.refused(); err != nil {
+			return err
+		}
+	}
+	return ErrClosed
 }
 
 // sendCancel tells the daemon to stop request id (best effort): a cancelled

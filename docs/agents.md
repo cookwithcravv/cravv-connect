@@ -9,7 +9,9 @@ Before you start, set the machine up with `cravv-connect setup` (or
 `cravv-connect setup --join <code>` on a second machine): it installs the
 daemon and offers the Claude Code and Codex integrations below. Use the full
 path of the binary in the snippets below if it is not on the `PATH` your
-agent sees; `which cravv-connect` prints it.
+agent sees; `which cravv-connect` prints it (on Windows,
+`(Get-Command cravv-connect).Source` in PowerShell). In JSON, double every
+backslash of a Windows path.
 
 The MCP server takes its project folder from the directory the agent starts
 it in. If your editor starts MCP servers somewhere else, add
@@ -80,7 +82,7 @@ Claude Code when the MCP server (in `~/.claude.json`), both hooks, the
 without asking when an older version is (for example one from v1). For
 Codex it looks for the `[mcp_servers.cravv-connect]` table.
 
-Manual equivalent:
+Manual equivalent on macOS and Linux:
 
 ```sh
 claude mcp add --scope user cravv-connect -- /usr/local/bin/cravv-connect mcp
@@ -112,6 +114,59 @@ and in `~/.claude/settings.json`:
 }
 ```
 
+### Windows
+
+`cravv-connect install claude` does the same on Windows, with these
+differences:
+
+- The hooks name the program and its argument separately, so Claude Code
+  starts it without a shell, with or without Git Bash:
+
+  ```json
+  { "type": "command", "command": "C:\\path\\to\\cravv-connect.exe", "args": ["hook"], "timeout": 5 }
+  ```
+
+- Claude Code runs commands in Git Bash or PowerShell, so the listener is
+  allowed in both: `Bash(cravv-connect listen:*)` and
+  `PowerShell(cravv-connect listen *)`, and the same two with the full path,
+  written with forward slashes.
+- The listener command reads the same in both shells, for example
+  `cravv-connect listen --wake-file "C:/Users/Jo O'Brien/.cravv-connect/wake/wake-<32 hex>"`.
+  When `cravv-connect` is not on the `PATH` yet and its folder needs quotes
+  (a user name with a space), the command goes through another PowerShell:
+  `powershell -NoProfile -NonInteractive -Command "& 'C:/Users/Jo Smith/...'"`.
+  The allow rules do not cover that one, so Claude Code asks first. **Allow it
+  once, not always**: a lasting rule for `powershell` would let the agent run
+  anything. After you reopen VS Code or the terminal, the plain command is used.
+  Some paths have no such form: a path with `$`, a backtick or a double
+  quote, or a network path. Then `session_share` returns no listener command
+  and the chat uses `wait_for_message`.
+- After a first install, close VS Code and every terminal and open them again,
+  so that they see the new `PATH`.
+- Run `cravv-connect setup` in a terminal at the PC, not over SSH, and not
+  through the chat: it asks you to approve things.
+
+If you only have the VS Code extension, there is no `claude` command to
+register the MCP server with. An npm install of Claude Code has one, but it
+is a `.cmd` script that cannot take a path with any of `& | < > ^ % !`. In
+both cases setup installs everything else, prints the entry below with your
+path in it, and carries on. Add it to `%USERPROFILE%\.claude.json`; if the
+file already has `mcpServers`, add or replace only the `cravv-connect` part
+in it. `cravv-connect uninstall claude` cannot remove an entry without the
+`claude` command. It says so then, and you delete the entry by hand.
+
+```json
+{
+  "mcpServers": {
+    "cravv-connect": {
+      "type": "stdio",
+      "command": "C:\\path\\to\\cravv-connect.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
 ### Share a chat: `/cravv`
 
 Type `/cravv` in a chat (or ask "share this chat with cravv-connect"). The
@@ -120,10 +175,10 @@ may see it, then:
 
 1. calls `session_share`, which returns a listener command such as
    `cravv-connect listen --wake-file /Users/you/.cravv-connect/wake/wake-<32 hex>`;
-2. runs it as a background command (the Bash tool with
-   `run_in_background`). The command names a private file that holds the
-   wake token; the token itself never appears in the command, the chat
-   transcript or `ps`.
+2. runs it as a background command (the Bash tool, or on Windows the Bash or
+   PowerShell tool, with `run_in_background`). The command names a private
+   file that holds the wake token; the token itself never appears in the
+   command, the chat transcript or `ps`.
 
 If the daemon restarts, the MCP server takes the session back on its own.
 If Claude Code itself restarts, `/cravv` with the same name in the same
@@ -163,6 +218,13 @@ The chat calls `review_pending`, and:
   4-digit code. Type `accept 4821` (or `reject`) in the chat; the chat
   passes what you typed to `review_pending`. The model never sees the
   code. A code works once, for 10 minutes, and 3 wrong ones lock that item.
+- **On Windows, where the form cannot be shown** (the VS Code extension):
+  there are no codes. The daemon shows a Windows Hello prompt that describes
+  the request, and approving there accepts that one request, never at
+  `tasks-auto`. This prompt has no number to compare, so read it, and cancel
+  what you did not expect; the request then keeps waiting. A task that is too
+  long for the prompt, or a PC without Windows Hello, takes the password path
+  below.
 - **Where neither works** (Linux has no notifier): `review_pending` names
   the password path, `cravv-connect link accept <link>` or
   `cravv-connect approvals` in a terminal, or the web UI
@@ -209,13 +271,16 @@ command = "/usr/local/bin/cravv-connect"
 args = ["mcp"]
 ```
 
+On Windows the file is `%USERPROFILE%\.codex\config.toml`, and the
+backslashes in the path are doubled (`"C:\\path\\to\\cravv-connect.exe"`).
+
 Codex has no hooks and no `/cravv` skill. Ask it to share the chat
 (`session_share`), then to listen with `wait_for_message`, calling it again
 while you wait. The default wait is 50 seconds, which fits clients whose
 tool calls time out after a minute; pass `timeout_s` up to 600 only if your
 client allows longer tool calls. For decisions it calls `review_pending`:
-if the client shows no form, you get the code notification on macOS;
-otherwise decide in the web UI (`cravv-connect ui`, Approvals page) or the
+if the client shows no form, you get the code notification on macOS, or a
+Windows Hello prompt on Windows; otherwise decide in the web UI (`cravv-connect ui`, Approvals page) or the
 terminal.
 
 ## Cursor
@@ -297,6 +362,8 @@ over the link. Run modes, containment and limits are in
   this when you make the offer and refuses ("claude not found by the
   daemon: set CRAVV_CLAUDE in the daemon's service environment") unless you
   pass `--force`.
+- They cannot be hosted on Windows yet: `offers set` is refused there. A chat
+  on Windows can connect to an offer of a Mac or Linux machine.
 - Only Claude Code can run managed sessions in this version.
 
 ## Agents without MCP
@@ -306,7 +373,7 @@ were removed in v2, because they acted for the whole machine. Their
 link-scoped replacement (a CLI-held session) is not built yet. Until then:
 
 - a program can speak [ipc-v1](../protocol/ipc-v1.md) on the daemon socket
-  itself: `session.register`, `session.share` and the link methods, on one
+  (a named pipe on Windows) itself: `session.register`, `session.share` and the link methods, on one
   connection it keeps open (the session belongs to that connection);
 - `cravv-connect listen` works for any program: pass the wake token from
   `session.share` on stdin, or in a file only you can read with
@@ -315,7 +382,7 @@ link-scoped replacement (a CLI-held session) is not built yet. Until then:
 ## What agents can never do
 
 Accepting a link or approving a task without a human (a form or code the
-model never sees, or your password), granting `tasks-auto`, raising a link,
+model never sees, Windows Hello, or your password), granting `tasks-auto`, raising a link,
 editing offers, pairing and joining, resuming after the kill switch,
 allowing new folders and resetting the identity all need a human. No agent
 tool accepts a password. Type it only into the `cravv-connect` CLI in your

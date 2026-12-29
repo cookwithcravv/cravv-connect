@@ -111,7 +111,7 @@ func newLinkAcceptCmd(env *Env) *cobra.Command {
 	var perm string
 	cmd := &cobra.Command{
 		Use:   "accept <link>",
-		Short: "Accept a link request (asks for your password)",
+		Short: "Accept a link request (" + asksPerson(env) + ")",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			num, err := linkArg(args[0])
@@ -131,9 +131,7 @@ func newLinkAcceptCmd(env *Env) *cobra.Command {
 					fmt.Fprintf(w, "--- from the other machine ---\n%s\n---\n", terminalBlock(l.Wrapped))
 				}
 				var v ipc.LinkView
-				if err := withUnlock(ctx, env, c, func() error {
-					return c.Call(ctx, ipc.MethodLinkDecide, ipc.LinkDecideParams{Link: num, Accept: true, Permission: perm}, &v)
-				}); err != nil {
+				if err := gated(ctx, env, c, ipc.MethodLinkDecide, ipc.LinkDecideParams{Link: num, Accept: true, Permission: perm}, &v); err != nil {
 					return err
 				}
 				fmt.Fprintf(w, "Accepted link %d: %s/%s may now use %s.\n", v.Link, terminalSafe(v.Machine), terminalSafe(v.RemoteSession), terminalSafe(v.PermissionIn))
@@ -169,7 +167,7 @@ func newLinkRejectCmd(env *Env) *cobra.Command {
 func newLinkPermitCmd(env *Env) *cobra.Command {
 	return &cobra.Command{
 		Use:   "permit <link> <messages|tasks-ask|tasks-auto>",
-		Short: "Set what the other side of a link may do here (raising asks for your password)",
+		Short: "Set what the other side of a link may do here (raising " + asksPerson(env) + ")",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			num, err := linkArg(args[0])
@@ -185,9 +183,7 @@ func newLinkPermitCmd(env *Env) *cobra.Command {
 				var v ipc.LinkView
 				err := c.Call(ctx, ipc.MethodLinkRestrict, params, &v)
 				if errors.Is(err, core.ErrAuthRequired) {
-					err = withUnlock(ctx, env, c, func() error {
-						return c.Call(ctx, ipc.MethodLinkPermit, params, &v)
-					})
+					err = gated(ctx, env, c, ipc.MethodLinkPermit, params, &v)
 				}
 				if err != nil {
 					return err
@@ -220,7 +216,7 @@ func newLinkRestrictCmd(env *Env) *cobra.Command {
 				var v ipc.LinkView
 				err := c.Call(ctx, ipc.MethodLinkRestrict, ipc.LinkPermissionParams{Link: num, Permission: perm}, &v)
 				if errors.Is(err, core.ErrAuthRequired) {
-					return fmt.Errorf("link %d allows less than %s, so this would raise it; run cravv-connect link permit %d %s (asks for your password)", num, perm, num, perm)
+					return fmt.Errorf("link %d allows less than %s, so this would raise it; run cravv-connect link permit %d %s (%s)", num, perm, num, perm, asksPerson(env))
 				}
 				if err != nil {
 					return err

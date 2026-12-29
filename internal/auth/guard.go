@@ -12,9 +12,9 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 )
 
-// Guard rate-limits password checks: after core.LockoutFailures consecutive
-// wrong passwords, every check fails with core.ErrLocked for
-// core.LockoutDuration without reaching the Verifier. Every attempt is
+// Guard rate-limits password checks: after as many consecutive wrong
+// passwords as Limits says, every check fails with core.ErrLocked for the
+// time it says, without reaching the Verifier. Every attempt is
 // audited as audit.EvPassword with detail {"ok": bool}; the password is
 // never logged.
 type Guard struct {
@@ -22,6 +22,9 @@ type Guard struct {
 	clock    core.Clock
 	lg       audit.Logger
 	username string
+
+	maxFails int // Limits()
+	lock     time.Duration
 
 	state StateStore // nil = in-memory only
 
@@ -49,12 +52,13 @@ type GuardOption func(*Guard)
 // WithState loads the failure count and lockout from s when the guard is
 // constructed and writes them back on every change. If the stored state
 // cannot be read or parsed the guard fails closed: it starts locked for
-// core.LockoutDuration. A stored lockout is never honored for longer than
-// core.LockoutDuration from construction.
+// the full time. A stored lockout is never honored for longer than that from
+// construction.
 func WithState(s StateStore) GuardOption { return func(g *Guard) { g.state = s } }
 
 func NewGuard(v Verifier, clock core.Clock, lg audit.Logger, username string, opts ...GuardOption) *Guard {
 	g := &Guard{v: v, clock: clock, lg: lg, username: username}
+	g.maxFails, g.lock = Limits()
 	for _, o := range opts {
 		o(g)
 	}
@@ -69,12 +73,12 @@ func (g *Guard) load() {
 	now := g.clock.Now()
 	fails, until, err := g.readState()
 	if err != nil {
-		g.fails = core.LockoutFailures
-		g.lockedUntil = now.Add(core.LockoutDuration)
+		g.fails = g.maxFails
+		g.lockedUntil = now.Add(g.lock)
 		g.record(false, map[string]any{"state_error": err.Error(), "locked_until": g.lockedUntil.UTC()})
 		return
 	}
-	if max := now.Add(core.LockoutDuration); until.After(max) {
+	if max := now.Add(g.lock); until.After(max) {
 		until = max
 	}
 	g.fails, g.lockedUntil = fails, until
@@ -163,8 +167,8 @@ func (g *Guard) Check(password string) error {
 	case errors.Is(err, core.ErrBadPassword):
 		g.fails++
 		detail := map[string]any{"failures": g.fails}
-		if g.fails >= core.LockoutFailures {
-			g.lockedUntil = now.Add(core.LockoutDuration)
+		if g.fails >= g.maxFails {
+			g.lockedUntil = now.Add(g.lock)
 			detail["locked_until"] = g.lockedUntil.UTC()
 		}
 		g.persist()

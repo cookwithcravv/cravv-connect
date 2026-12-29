@@ -118,3 +118,63 @@ func TestInboundPathRejectsBadComponents(t *testing.T) {
 		}
 	}
 }
+
+func TestSanitizeNamePerOS(t *testing.T) {
+	long := strings.Repeat("a", 99)
+	cases := []struct{ in, windows, other string }{
+		{"CON", "_CON", "CON"},
+		{"nul.txt", "_nul.txt", "nul.txt"},
+		{"COM1", "_COM1", "COM1"},
+		{"LPT9", "_LPT9", "LPT9"},
+		{"lpt9.tar.gz", "_lpt9.tar.gz", "lpt9.tar.gz"},
+		{"dir/aux", "_aux", "aux"},
+		{".con", "_con", "con"},
+		{"con.", "_con", "con."},
+		{"report.pdf...", "report.pdf", "report.pdf..."},
+		{"a. .", "a._", "a._."},
+		{"console.txt", "console.txt", "console.txt"},
+		{"COM10", "COM10", "COM10"},
+		{"report.pdf", "report.pdf", "report.pdf"},
+		{"...", "file", "file"},
+		// Shortening must not bring a trailing dot back.
+		{long + "." + strings.Repeat("b", 30), long, long + "."},
+		// The added underscore counts towards the limit.
+		{"nul." + strings.Repeat("a", 96), "_nul." + strings.Repeat("a", 95), "nul." + strings.Repeat("a", 96)},
+	}
+	for _, c := range cases {
+		if got := sanitizeName("windows", c.in); got != c.windows {
+			t.Errorf("windows: sanitizeName(%q) = %q, want %q", c.in, got, c.windows)
+		}
+		for _, goos := range []string{"darwin", "linux"} {
+			if got := sanitizeName(goos, c.in); got != c.other {
+				t.Errorf("%s: sanitizeName(%q) = %q, want %q", goos, c.in, got, c.other)
+			}
+		}
+	}
+}
+
+func TestInboundPathPerOS(t *testing.T) {
+	files := t.TempDir()
+	cases := []struct{ alias, windows, other string }{
+		{"con", "_con", "con"},
+		{"com1", "_com1", "com1"},
+		{"gpu-box", "gpu-box", "gpu-box"},
+		// Windows would drop the dot and use the folder of the alias "box".
+		{"box.", "", "box."},
+	}
+	for _, c := range cases {
+		for goos, folder := range map[string]string{"windows": c.windows, "darwin": c.other, "linux": c.other} {
+			got, err := inboundPath(goos, files, c.alias, "01J9Z", "nul.txt")
+			if folder == "" {
+				if !errors.Is(err, core.ErrPathRefused) {
+					t.Errorf("%s: alias %q = %q, %v; want ErrPathRefused", goos, c.alias, got, err)
+				}
+				continue
+			}
+			want := filepath.Join(files, folder, "01J9Z-"+sanitizeName(goos, "nul.txt"))
+			if err != nil || got != want {
+				t.Errorf("%s: alias %q = %q, %v; want %q", goos, c.alias, got, err, want)
+			}
+		}
+	}
+}

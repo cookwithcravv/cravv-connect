@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 type fakeRunner struct {
@@ -80,7 +79,7 @@ func TestClaudeInstallMergesAndIsIdempotent(t *testing.T) {
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte(existingSettings), 0o644)
 	r := &fakeRunner{}
-	c := &Claude{Home: home, Run: r, LookPath: found}
+	c := &Claude{Home: home, Run: r, LookPath: found, GOOS: "darwin"}
 
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
@@ -124,9 +123,6 @@ func TestClaudeInstallMergesAndIsIdempotent(t *testing.T) {
 	if _, has := ups[0].(map[string]any)["matcher"]; has {
 		t.Fatal("matcher must be omitted for UserPromptSubmit")
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o644 {
-		t.Fatalf("mode changed to %v", fi.Mode().Perm())
-	}
 }
 
 func TestClaudeUninstallKeepsOtherHooks(t *testing.T) {
@@ -135,7 +131,7 @@ func TestClaudeUninstallKeepsOtherHooks(t *testing.T) {
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte(existingSettings), 0o600)
 	r := &fakeRunner{}
-	c := &Claude{Home: home, Run: r, LookPath: found}
+	c := &Claude{Home: home, Run: r, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, "/Applications/My Tools/cravv-connect"); err != nil {
 		t.Fatal(err)
 	}
@@ -163,14 +159,11 @@ func TestClaudeUninstallKeepsOtherHooks(t *testing.T) {
 
 func TestClaudeFreshInstallAndUninstallLeavesNoHooksKey(t *testing.T) {
 	home := t.TempDir()
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, ".claude", "settings.json")
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("new file mode %v", fi.Mode().Perm())
-	}
 	if err := c.Uninstall(bg); err != nil {
 		t.Fatal(err)
 	}
@@ -184,14 +177,14 @@ func TestClaudeRefusesInvalidJSONAndMissingCLI(t *testing.T) {
 	path := filepath.Join(home, ".claude", "settings.json")
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte("{not json"), 0o600)
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err == nil || !strings.Contains(err.Error(), "not valid JSON") {
 		t.Fatalf("err %v", err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != "{not json" {
 		t.Fatal("invalid file was modified")
 	}
-	c = &Claude{Home: home, Run: &fakeRunner{}, LookPath: missing}
+	c = &Claude{Home: home, Run: &fakeRunner{}, LookPath: missing, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err == nil || !strings.Contains(err.Error(), "claude CLI not found") {
 		t.Fatalf("err %v", err)
 	}
@@ -207,7 +200,7 @@ func TestIsOurHook(t *testing.T) {
 		"say hook":                                false,
 		"/usr/local/bin/cravv-connect hook --foo": false,
 	} {
-		if got := isOurHook(cmd); got != want {
+		if got := (&Claude{GOOS: "darwin"}).isOurHook(cmd, nil); got != want {
 			t.Errorf("isOurHook(%q) = %v", cmd, got)
 		}
 	}
@@ -313,142 +306,11 @@ func TestRegistryAndDetect(t *testing.T) {
 	}
 }
 
-func TestLaunchd(t *testing.T) {
-	home := t.TempDir()
-	r := &fakeRunner{fail: map[string]bool{"launchctl print": true}} // not loaded
-	l := &Launchd{Cfg: ServiceConfig{Home: home, CravvHome: home + "/.cravv-connect", LogPath: home + "/.cravv-connect/daemon.log"}, Run: r, UID: 501,
-		Poll: time.Millisecond}
-	if l.Installed() {
-		t.Fatal("installed before install")
-	}
-	if err := l.Install(bg, "/opt/a&b/cravv-connect"); err != nil {
-		t.Fatal(err)
-	}
-	plist, err := os.ReadFile(filepath.Join(home, "Library", "LaunchAgents", "dev.cravv.connect.plist"))
-	if err != nil || !strings.Contains(string(plist), "<string>/opt/a&amp;b/cravv-connect</string>") ||
-		!strings.Contains(string(plist), "<string>"+home+"/.cravv-connect</string>") {
-		t.Fatalf("%v\n%s", err, plist)
-	}
-	plistPath := filepath.Join(home, "Library", "LaunchAgents", "dev.cravv.connect.plist")
-	want := []string{
-		"launchctl bootout gui/501/dev.cravv.connect",
-		"launchctl print gui/501/dev.cravv.connect",
-		"launchctl bootstrap gui/501 " + plistPath,
-	}
-	if !slices.Equal(r.cmds, want) {
-		t.Fatalf("%v", r.cmds)
-	}
-	// Not loaded: Start bootstraps (never a kickstart of a job that is gone).
-	r.cmds = nil
-	if err := l.Start(bg); err != nil || !slices.Equal(r.cmds, []string{"launchctl print gui/501/dev.cravv.connect", "launchctl bootstrap gui/501 " + plistPath}) {
-		t.Fatalf("start when unloaded: %v %v", err, r.cmds)
-	}
-	// Still loaded (the daemon exited on its own): Start kickstarts.
-	r.cmds, r.fail = nil, nil
-	if err := l.Start(bg); err != nil || !slices.Equal(r.cmds, []string{"launchctl print gui/501/dev.cravv.connect", "launchctl kickstart gui/501/dev.cravv.connect"}) {
-		t.Fatalf("start when loaded: %v %v", err, r.cmds)
-	}
-	// Stop returns only once launchd has removed the job: bootout returns
-	// before that, and a start in between would find the old job.
-	r.cmds, r.failAfter = nil, map[string]int{"launchctl print": 3}
-	if err := l.Stop(bg); err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"launchctl bootout gui/501/dev.cravv.connect", "launchctl print gui/501/dev.cravv.connect",
-		"launchctl print gui/501/dev.cravv.connect", "launchctl print gui/501/dev.cravv.connect",
-		"launchctl print gui/501/dev.cravv.connect"}; !slices.Equal(r.cmds, want) {
-		t.Fatalf("stop %v", r.cmds)
-	}
-	// A job launchd never unloads is an error, after the bound.
-	l.UnloadWait = 20 * time.Millisecond
-	r.cmds, r.failAfter = nil, nil
-	if err := l.Stop(bg); err == nil || !strings.Contains(err.Error(), "did not unload") {
-		t.Fatalf("stop that never unloads: %v", err)
-	}
-	// A job that is not loaded is already stopped.
-	r.fail = map[string]bool{"launchctl bootout": true, "launchctl print": true}
-	if err := l.Stop(bg); err != nil {
-		t.Fatalf("stop when not loaded: %v", err)
-	}
-	if err := l.Uninstall(bg); err != nil || l.Installed() {
-		t.Fatalf("uninstall %v", err)
-	}
-}
-
-func TestSystemd(t *testing.T) {
-	home := t.TempDir()
-	r := &fakeRunner{}
-	s := &Systemd{Cfg: ServiceConfig{Home: home, CravvHome: "/home/u/.cravv-connect", LogPath: "/home/u/.cravv-connect/daemon.log"}, Run: r}
-	if err := s.Install(bg, "/usr/local/bin/cravv-connect"); err != nil {
-		t.Fatal(err)
-	}
-	unit, _ := os.ReadFile(filepath.Join(home, ".config", "systemd", "user", "cravv-connect.service"))
-	for _, line := range []string{"ExecStart=/usr/local/bin/cravv-connect daemon run --log-file /home/u/.cravv-connect/daemon.log", "Environment=CRAVV_HOME=/home/u/.cravv-connect", "WantedBy=default.target"} {
-		if !strings.Contains(string(unit), line+"\n") {
-			t.Fatalf("missing %q in\n%s", line, unit)
-		}
-	}
-	if !slices.Equal(r.cmds, []string{"systemctl --user daemon-reload", "systemctl --user enable --now cravv-connect.service"}) {
-		t.Fatalf("%v", r.cmds)
-	}
-	if !strings.Contains(s.Unit("/opt/my tools/cravv-connect"), `ExecStart="/opt/my tools/cravv-connect" daemon run --log-file`) {
-		t.Fatal(s.Unit("/opt/my tools/cravv-connect"))
-	}
-	// A unit that crashed too often is refused by the start rate limit
-	// until reset-failed; stop waits for the job itself.
-	r.cmds, r.fail = nil, map[string]bool{"systemctl --user reset-failed": true}
-	if err := s.Start(bg); err != nil || !slices.Equal(r.cmds, []string{"systemctl --user reset-failed cravv-connect.service", "systemctl --user start cravv-connect.service"}) {
-		t.Fatalf("start %v %v", err, r.cmds)
-	}
-	r.cmds, r.fail = nil, nil
-	if err := s.Stop(bg); err != nil || !slices.Equal(r.cmds, []string{"systemctl --user stop cravv-connect.service"}) {
-		t.Fatalf("stop %v %v", err, r.cmds)
-	}
-	r.cmds = nil
-	if err := s.Uninstall(bg); err != nil || s.Installed() {
-		t.Fatal(err)
-	}
-	if !slices.Equal(r.cmds, []string{"systemctl --user disable --now cravv-connect.service", "systemctl --user daemon-reload"}) {
-		t.Fatalf("%v", r.cmds)
-	}
-}
-
-func TestLaunchdLogsToRotatingFile(t *testing.T) {
-	home := t.TempDir()
-	l := &Launchd{Cfg: ServiceConfig{Home: home, CravvHome: home + "/.c", LogPath: home + "/.c/daemon.log", StderrPath: home + "/.c/daemon-stderr.log"}}
-	plist := l.Plist("/usr/local/bin/cravv-connect")
-	for _, want := range []string{
-		"<string>run</string>\n    <string>--log-file</string>\n    <string>" + home + "/.c/daemon.log</string>",
-		"<key>StandardErrorPath</key>\n  <string>" + home + "/.c/daemon-stderr.log</string>",
-	} {
-		if !strings.Contains(plist, want) {
-			t.Fatalf("plist lacks %q:\n%s", want, plist)
-		}
-	}
-	if strings.Contains(plist, "StandardOutPath") {
-		t.Fatalf("stdout still appended to a file:\n%s", plist)
-	}
-}
-
-func TestSystemdEscapesSpecifiersAndDollars(t *testing.T) {
-	s := &Systemd{Cfg: ServiceConfig{CravvHome: "/home/u/100%$HOME", LogPath: "/home/u/100%$HOME/daemon.log"}}
-	unit := s.Unit("/opt/50%off/$bin/cravv-connect")
-	for _, want := range []string{
-		"ExecStart=/opt/50%%off/$$bin/cravv-connect daemon run --log-file /home/u/100%%$$HOME/daemon.log\n",
-		// Environment= expands specifiers but not variables: only % is doubled.
-		"Environment=CRAVV_HOME=/home/u/100%%$HOME\n",
-	} {
-		if !strings.Contains(unit, want) {
-			t.Fatalf("unit lacks %q:\n%s", want, unit)
-		}
-	}
-}
-
 func TestClaudeInstallReplacesExistingEntry(t *testing.T) {
 	home := t.TempDir()
 	add := "claude mcp add --scope user cravv-connect -- " + bin + " mcp"
 	r := &fakeRunner{failNext: map[string]int{"claude mcp add": 1}} // already exists
-	c := &Claude{Home: home, Run: r, LookPath: found}
+	c := &Claude{Home: home, Run: r, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +323,7 @@ func TestClaudeInstallReplacesExistingEntry(t *testing.T) {
 func TestClaudeInstallReportsFailedReAdd(t *testing.T) {
 	home := t.TempDir()
 	r := &fakeRunner{fail: map[string]bool{"claude mcp add": true}}
-	c := &Claude{Home: home, Run: r, LookPath: found}
+	c := &Claude{Home: home, Run: r, LookPath: found, GOOS: "darwin"}
 	err := c.Install(bg, bin)
 	if err == nil || !strings.Contains(err.Error(), "claude mcp add --scope user cravv-connect -- "+bin+" mcp") ||
 		!strings.Contains(err.Error(), "removed") {
@@ -477,7 +339,7 @@ func TestClaudeSettingsNotHTMLEscaped(t *testing.T) {
 	path := filepath.Join(home, ".claude", "settings.json")
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte(`{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"test -f a && echo <done>"}]}]}}`), 0o600)
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +366,7 @@ func TestClaudeAllowRules(t *testing.T) {
 	path := filepath.Join(home, ".claude", "settings.json")
 	os.MkdirAll(filepath.Dir(path), 0o700)
 	os.WriteFile(path, []byte(existingSettings), 0o600)
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +432,7 @@ func TestClaudeAllowRulesOnlyTouchWhatWeAdded(t *testing.T) {
 	mine := []string{"Bash(ls)", "mcp__cravv-connect__links", "mcp__cravv-connect__send_file", "Bash(cravv-connect listen:*)"}
 	b, _ := json.Marshal(map[string]any{"permissions": map[string]any{"allow": mine}})
 	os.WriteFile(path, b, 0o600)
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.InstallWith(bg, "/old/bin/cravv-connect", Options{AllowSend: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +475,7 @@ func TestClaudeAllowRulesOnlyTouchWhatWeAdded(t *testing.T) {
 // the user wrote under the same name is never touched.
 func TestClaudeSkill(t *testing.T) {
 	home := t.TempDir()
-	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found}
+	c := &Claude{Home: home, Run: &fakeRunner{}, LookPath: found, GOOS: "darwin"}
 	if err := c.Install(bg, bin); err != nil {
 		t.Fatal(err)
 	}
@@ -688,7 +550,7 @@ func (c *claudeCLI) Run(ctx context.Context, name string, args ...string) (strin
 // setup asks.
 func TestClaudeInstalledAndOutdated(t *testing.T) {
 	home := t.TempDir()
-	c := &Claude{Home: home, Run: &claudeCLI{home: home}, LookPath: found}
+	c := &Claude{Home: home, Run: &claudeCLI{home: home}, LookPath: found, GOOS: "darwin"}
 	check := func(what string, installed, outdated bool) {
 		t.Helper()
 		if c.Installed() != installed || c.Outdated() != outdated {

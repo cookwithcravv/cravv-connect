@@ -1,11 +1,11 @@
 # Vet and test on every push to main and every pull request: the Go module
-# with cgo (PAM) on Linux and macOS, the no-cgo build, and the Cloudflare
-# relay's typecheck and tests.
+# with cgo (PAM) on Linux and macOS and without cgo on Windows (x64 and ARM),
+# the no-cgo build, and the Cloudflare relay's typecheck and tests.
 name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, windows-support]
   pull_request:
 
 permissions:
@@ -17,8 +17,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, macos-14]
+        runner: [ubuntu-24.04, macos-15, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash # on Windows too
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,15 +32,44 @@ jobs:
       - name: Install the PAM headers
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
-      # Tracked files only, so relay-cf/node_modules is never looked at.
+      # Tracked files only, so relay-cf/node_modules is never looked at. On
+      # Windows this also shows that .gitattributes keeps the line endings.
       - name: gofmt
         run: test -z "$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
       - name: Vet
         run: go vet ./...
+      # Windows PowerShell looks through all modules for the first command that
+      # is not loaded, and saves what it found about 10 seconds later. The ARM
+      # image comes without that, and the processes our tests start end sooner:
+      # each of them would take 22 seconds instead of half a second.
+      - name: Let Windows PowerShell list its modules once
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $null = Get-Command Invoke-RestMethod
+          foreach ($try in 1..5) {
+            Start-Sleep 12
+            $ms = [int](Measure-Command { powershell.exe -NoProfile -Command 'Write-Host x' }).TotalMilliseconds
+            "a new process needs $ms ms"
+            if ($ms -lt 5000) { break }
+          }
       - name: Test
+        if: runner.os != 'Windows'
         run: go test ./... -race -count=1
+      # The Windows binaries are built without cgo, which -race needs.
+      - name: Test (Windows)
+        if: runner.os == 'Windows'
+        run: CGO_ENABLED=0 go test ./... -count=1 -timeout 20m
+      # Some checks need a right or a kind of disk the runner may lack: show
+      # which ones ran.
+      - name: Windows file, pipe and console tests, one by one
+        if: runner.os == 'Windows'
+        run: CGO_ENABLED=0 go test ./internal/pathguard ./internal/privfile ./internal/ipc ./internal/install ./internal/cli -count=1 -v
       - name: Build without cgo
         run: CGO_ENABLED=0 go build ./...
+      - name: Vet without cgo
+        if: runner.os == 'Windows'
+        run: CGO_ENABLED=0 go vet ./...
       # Known vulnerabilities our code can reach, in Go or in dependencies.
       - name: govulncheck
         if: runner.os == 'Linux'

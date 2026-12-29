@@ -5,7 +5,10 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/cookwithcravv/cravv-connect/internal/core"
+	"github.com/cookwithcravv/cravv-connect/internal/hello"
 	"github.com/cookwithcravv/cravv-connect/internal/ipc"
 )
 
@@ -90,4 +93,47 @@ func TestReviewCodeOnAHeadlessMachine(t *testing.T) {
 	if got := b.Decide(in.Link, true, ""); got.State != "active" {
 		t.Fatalf("password path %+v", got)
 	}
+}
+
+// The whole way on Windows: a request arrives over the relay, a cancelled
+// prompt leaves it pending, an approved one accepts it at tasks-ask at most,
+// and the other side learns that.
+func TestReviewWithWindowsHello(t *testing.T) {
+	t.Parallel()
+	person := &helloPerson{answer: hello.ErrCancelled}
+	r := NewRelay(t)
+	a := NewNode(t, r, "alice", NodeOptions{AdminToken: AdminToken, Hello: hello.Off{}})
+	clock := core.NewFakeClock(time.Now())
+	b := NewNode(t, r, "bob", NodeOptions{Hello: person, Clock: clock})
+	Pair(t, a, b)
+	lead := a.Share("claude", "lead", "private")
+	trainer := b.Share("claude", "trainer", "all-peers")
+	out := Connect(t, lead, "bob/trainer", "tasks-auto", "REVIEW-NOTE train it")
+	in := b.WaitLink(wait, "request", func(l ipc.LinkView) bool { return l.State == "pending" && l.Direction == "in" })
+	item := ipc.ReviewItemParams{Item: "link-" + strconv.FormatInt(in.Link, 10)}
+
+	other := b.Share("codex", "other", "private")
+	wantKind(t, TryCall(other.C, ipc.MethodReviewHello, item, nil), ipc.KindNotFound)
+	wantKind(t, TryCall(trainer.C, ipc.MethodReviewHello, item, nil), ipc.KindHelloCancelled)
+	b.WaitLink(wait, "still pending", func(l ipc.LinkView) bool { return l.Link == in.Link && l.State == "pending" })
+
+	person.Answers(nil)
+	// Not at once: the person just said no.
+	wantKind(t, TryCall(trainer.C, ipc.MethodReviewHello, item, nil), ipc.KindHelloBusy)
+	clock.Advance(time.Minute)
+	var res ipc.ReviewDecideResult
+	Call(t, trainer.C, ipc.MethodReviewHello, item, &res)
+	if res.Outcome != "accepted" || res.Permission != "tasks-ask" || res.Link != in.Link {
+		t.Fatalf("hello %+v", res)
+	}
+	a.WaitLink(wait, "accepted at tasks-ask", func(l ipc.LinkView) bool {
+		return l.Link == out.Link && l.State == "active" && l.PermissionOut == "tasks-ask"
+	})
+	texts := person.Texts()
+	if len(texts) != 2 || !strings.Contains(texts[1], "Accept alice/lead (machine ") || !strings.Contains(texts[1], " at tasks-ask for your session ") ||
+		!strings.HasSuffix(texts[1], ": lead work \u23ce REVIEW-NOTE train it") {
+		t.Fatalf("prompts %q", texts)
+	}
+	// A machine with no Windows Hello says so.
+	wantKind(t, TryCall(lead.C, ipc.MethodReviewHello, item, nil), ipc.KindHelloUnavailable)
 }

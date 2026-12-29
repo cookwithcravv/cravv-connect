@@ -39,6 +39,12 @@ const (
 	// PairFlowTTL is how long a pairing started on the page keeps its
 	// unlocked daemon connection (the bind code's lifetime).
 	PairFlowTTL = 10 * time.Minute
+	// HelloTTL is how long an action waits for its Windows Hello prompt. Its
+	// daemon connection closes then, which withdraws the prompt.
+	HelloTTL = 2 * time.Minute
+	// TaskHoldTTL is how long the tasks shown after a Windows Hello approval
+	// can be denied without another one (the daemon's limit too).
+	TaskHoldTTL = core.UnlockTTL
 	// MaxPairFlows caps pairings in progress per browser session; the
 	// oldest is ended first.
 	MaxPairFlows = 2
@@ -62,6 +68,14 @@ type Dialer func() (Caller, error)
 type Options struct {
 	Clock core.Clock
 	Dial  Dialer
+	// Hello reports whether Windows Hello can approve actions here; nil
+	// means it cannot, and the pages offer the password only.
+	Hello func() bool
+	// NoOffers says why this machine cannot offer managed sessions ("" when
+	// it can); the Managed page shows it instead of the form.
+	NoOffers string
+	// GOOS is the system the pages are for; empty means this one.
+	GOOS string
 	// Pages are the pages and actions to serve; nil serves DefaultRegistry().
 	Pages  *Registry
 	Logger *slog.Logger
@@ -102,6 +116,9 @@ func NewLauncher(ctx context.Context, o Options) *Launcher {
 	}
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
+	}
+	if o.Hello == nil {
+		o.Hello = func() bool { return false }
 	}
 	if o.SweepEvery <= 0 {
 		o.SweepEvery = DefaultSweepEvery
@@ -176,7 +193,7 @@ func (l *Launcher) sweepLoop(r *running) {
 	}
 }
 
-// sweep ends expired pairings and stops the server once IdleTimeout has
+// sweep ends expired pairings and approvals and stops the server once IdleTimeout has
 // passed since the last request.
 func (l *Launcher) sweep() {
 	l.mu.Lock()

@@ -80,9 +80,12 @@ type Request struct {
 	HTTP *http.Request
 	sess *uiSession
 	srv  *server
-	// passwordOK is set once the daemon accepted a password in this
-	// request; the server then rotates the session's cookie and CSRF token.
+	// passwordOK is set once the daemon accepted a password, or a person
+	// approved with Windows Hello, in this request; the server then rotates
+	// the session's cookie and CSRF token.
 	passwordOK bool
+	viaHello   bool       // this request's action was approved with Windows Hello
+	pending    *helloStep // the prompt this request opened (hello.go)
 }
 
 // Conn is a daemon connection a password action runs on.
@@ -116,8 +119,11 @@ func (rq *Request) Query(name string) string {
 // unlock outlives the request. The daemon's Guard checks the password with
 // the same rate limit and lockout as the CLI; an empty field is refused
 // here without counting as an attempt.
+//
+// With Windows Hello instead of a password, fn runs in two requests (see
+// hello.go), so it must do nothing but its one gated call before it returns.
 func (rq *Request) WithPassword(ctx context.Context, fn func(c Conn) error) error {
-	c, err := rq.unlocked(ctx)
+	c, err := rq.gated(ctx)
 	if err != nil {
 		return err
 	}
@@ -125,9 +131,19 @@ func (rq *Request) WithPassword(ctx context.Context, fn func(c Conn) error) erro
 	return fn(c)
 }
 
-// unlocked opens a daemon connection and unlocks it with the request's
-// password.
-func (rq *Request) unlocked(ctx context.Context) (Caller, error) {
+// gated opens a daemon connection on which the request's action is allowed:
+// unlocked with the request's password, or the one Windows Hello approved.
+func (rq *Request) gated(ctx context.Context) (Caller, error) {
+	if rq.Form(helloField) != "" {
+		return rq.helloAnswer(ctx, nil)
+	}
+	if rq.wantsHello() {
+		c, err := rq.srv.dial()
+		if err != nil {
+			return nil, err
+		}
+		return rq.askHello(c, true), nil
+	}
 	pw := rq.HTTP.PostFormValue("password")
 	if pw == "" {
 		return nil, core.ErrAuthRequired
@@ -155,7 +171,7 @@ func unlock(ctx context.Context, c Conn, pw string) error {
 // steps until FinishFlow, PairFlowTTL, or the end of the browser session.
 // It returns the flow ID for the page.
 func (rq *Request) StartFlow(ctx context.Context, start func(c Conn) (pendingID string, err error)) (string, error) {
-	c, err := rq.unlocked(ctx)
+	c, err := rq.gated(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -187,7 +203,17 @@ func (rq *Request) FlowStep(ctx context.Context, needPassword bool, step func(c 
 	if f == nil {
 		return id, errFlowEnded
 	}
-	if needPassword {
+	switch {
+	case !needPassword:
+	case rq.Form(helloField) != "":
+		c, err := rq.helloAnswer(ctx, f.c)
+		if err != nil {
+			return id, err
+		}
+		return id, step(c, f.pendingID)
+	case rq.wantsHello():
+		return id, step(rq.askHello(f.c, false), f.pendingID)
+	default:
 		pw := rq.HTTP.PostFormValue("password")
 		if pw == "" {
 			return id, core.ErrAuthRequired

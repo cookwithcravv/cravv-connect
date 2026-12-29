@@ -112,18 +112,6 @@ func TestExecRunnerKillsTheProcessGroup(t *testing.T) {
 	waitGone(t, recs[0].PID, recs[0].ChildPID)
 }
 
-func TestCapBuffer(t *testing.T) {
-	head := &capBuffer{max: 4}
-	tail := &capBuffer{max: 4, tail: true}
-	for _, s := range []string{"ab", "cdef", "gh"} {
-		head.Write([]byte(s))
-		tail.Write([]byte(s))
-	}
-	if string(head.bytes()) != "abcd" || string(tail.bytes()) != "efgh" {
-		t.Fatalf("head %q tail %q", head.bytes(), tail.bytes())
-	}
-}
-
 // A run that ends normally still ends everything it left in its process
 // group, and OnStart learns the group.
 func TestExecRunnerEndsTheGroupAfterANormalExit(t *testing.T) {

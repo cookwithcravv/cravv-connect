@@ -28,7 +28,7 @@ type Options struct {
 	CheckShared func(cs *ConnState) error
 	Logger      *slog.Logger
 	// PeerPID returns the PID of the process at the other end of conn.
-	// nil reads the unix socket's peer credentials; tests set it.
+	// nil asks the system about the socket or named pipe; tests set it.
 	PeerPID func(conn net.Conn) (int, error)
 }
 
@@ -44,7 +44,10 @@ type Server struct {
 	runPeer atomic.Pointer[func(pid int) bool]
 	mu      sync.RWMutex
 	methods map[string]method
-	active  atomic.Int64 // requests running on all connections
+	// approvable makes an empty params value of each method whose calls can
+	// be approved one at a time (grant.go).
+	approvable map[string]func() any
+	active     atomic.Int64 // requests running on all connections
 }
 
 // NewServer returns a Server with no methods registered.
@@ -55,7 +58,7 @@ func NewServer(opts Options) *Server {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Server{opts: opts, methods: map[string]method{}}
+	return &Server{opts: opts, methods: map[string]method{}, approvable: map[string]func() any{}}
 }
 
 // SetRunPeer installs the check that tells whether a process is inside a
@@ -64,14 +67,13 @@ func NewServer(opts Options) *Server {
 // token (session.run_bind); every other method is refused until it binds.
 // This is defense in depth: the run's own MCP server binds, and a shell
 // run's commands cannot use the daemon's human methods. pid is -1 when the
-// peer PID of a unix socket could not be read.
+// peer PID could not be read.
 func (s *Server) SetRunPeer(f func(pid int) bool) {
 	s.runPeer.Store(&f)
 }
 
 // classify marks cs when the peer of conn is inside a managed run.
-// Connections that are not unix sockets (in-process pipes) have no peer
-// process and are never marked, unless a test sets Options.PeerPID.
+// In-process connections (net.Pipe) have no peer process and are never marked, unless a test sets Options.PeerPID.
 func (s *Server) classify(conn net.Conn, cs *ConnState) {
 	f := s.runPeer.Load()
 	if f == nil {
@@ -82,7 +84,7 @@ func (s *Server) classify(conn net.Conn, cs *ConnState) {
 		lookup = peerPID
 	}
 	pid, err := lookup(conn)
-	if errors.Is(err, errNotUnix) {
+	if errors.Is(err, errNoPeerProcess) {
 		return
 	}
 	if err != nil {
@@ -117,8 +119,8 @@ func (s *Server) Methods() map[string]Gate {
 
 // Serve accepts connections until ctx is cancelled or ln fails. It closes ln
 // and waits for every connection to finish before returning. A connection
-// from a process of another user (by the socket's peer credentials) is
-// closed at once.
+// from a process of another user (by the socket's peer credentials, or on
+// Windows the pipe's client process) is closed at once.
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	stop := context.AfterFunc(ctx, func() { ln.Close() })
 	defer stop()
@@ -328,11 +330,16 @@ func (s *Server) dispatch(ctx context.Context, cs *ConnState, req Request) (resp
 		resp.Error = toWire(ErrRunUnbound)
 		return resp
 	}
-	if err := s.checkGate(cs, m.gate); err != nil {
+	ctx, params, err := s.authorize(ctx, cs, req.Method, req.Params)
+	if err != nil {
 		resp.Error = toWire(err)
 		return resp
 	}
-	result, err := m.h(ctx, cs, req.Params)
+	if err := s.checkGate(ctx, cs, m.gate); err != nil {
+		resp.Error = toWire(err)
+		return resp
+	}
+	result, err := m.h(ctx, cs, params)
 	if err != nil {
 		resp.Error = toWire(err)
 		return resp
@@ -349,8 +356,9 @@ func (s *Server) dispatch(ctx context.Context, cs *ConnState, req Request) (resp
 	return resp
 }
 
-// checkGate enforces, in order: kill switch, session, shared session, unlock.
-func (s *Server) checkGate(cs *ConnState, g Gate) error {
+// checkGate enforces, in order: kill switch, session, shared session, unlock
+// (the password window, or an approval of this very request).
+func (s *Server) checkGate(ctx context.Context, cs *ConnState, g Gate) error {
 	if g&GateAllowWhenKilled == 0 && s.opts.Killed != nil && s.opts.Killed() {
 		return core.ErrKilled
 	}
@@ -367,7 +375,7 @@ func (s *Server) checkGate(cs *ConnState, g Gate) error {
 			}
 		}
 	}
-	if g&GateUnlock != 0 && !cs.Unlocked() {
+	if g&GateUnlock != 0 && !Authorized(ctx, cs) {
 		return core.ErrAuthRequired
 	}
 	return nil

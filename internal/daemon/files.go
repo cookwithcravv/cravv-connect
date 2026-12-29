@@ -20,6 +20,7 @@ import (
 	"github.com/cookwithcravv/cravv-connect/internal/core"
 	"github.com/cookwithcravv/cravv-connect/internal/filecrypt"
 	"github.com/cookwithcravv/cravv-connect/internal/pathguard"
+	"github.com/cookwithcravv/cravv-connect/internal/privfile"
 	"github.com/cookwithcravv/cravv-connect/internal/store"
 	"github.com/cookwithcravv/cravv-connect/internal/transport"
 )
@@ -573,7 +574,7 @@ func (s *FileService) admit(ctx context.Context, rec store.FileRecord) error {
 	if used+rec.Size > s.d.Quota {
 		return core.ErrQuota
 	}
-	if err := os.MkdirAll(s.d.FilesDir, 0o700); err != nil {
+	if err := privfile.EnsureDir(s.d.FilesDir); err != nil {
 		return err
 	}
 	if free, err := s.d.FreeSpace(s.d.FilesDir); err == nil && free < uint64(rec.Size)+DiskHeadroom {
@@ -656,11 +657,11 @@ func (s *FileService) fetch(ctx context.Context, rec store.FileRecord) error {
 	if rec.NextChunk >= rec.Chunks && verifyFile(rec.LocalPath, rec.Size, rec.SHA256) == nil {
 		return nil // finished before a stop; only the bookkeeping is left
 	}
-	if err := os.MkdirAll(filepath.Dir(rec.LocalPath), 0o700); err != nil {
+	if err := privfile.EnsureDir(filepath.Dir(rec.LocalPath)); err != nil {
 		return err
 	}
 	part := rec.LocalPath + ".part"
-	f, err := os.OpenFile(part, os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := privfile.OpenFile(part, os.O_CREATE|os.O_WRONLY)
 	if err != nil {
 		return err
 	}

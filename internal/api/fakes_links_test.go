@@ -84,7 +84,7 @@ func (f fShared) Reattach(_ context.Context, conn uint64, token, agent, dir stri
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for id := range f.bound {
-		if token == "reattach-"+id && agent == "claude" && dir == "/work/proj" {
+		if token == "reattach-"+id && agent == "claude" && dir == abs("/work/proj") {
 			f.bound[id] = conn
 			return id, ipc.SharedSessionView{Name: id, State: "open"}, nil
 		}
@@ -151,6 +151,11 @@ func (f fReview) List(_ context.Context, sessionID string) ([]ipc.ReviewItemView
 func (f fReview) Decide(_ context.Context, sessionID string, p ipc.ReviewDecideParams) (ipc.ReviewDecideResult, error) {
 	f.record("review.decide %s %s %v %s %s", sessionID, p.Item, p.Accept, p.Permission, p.Code)
 	return ipc.ReviewDecideResult{Item: p.Item, Outcome: "accepted", Link: 3, Permission: "tasks-ask"}, nil
+}
+
+func (f fReview) Hello(_ context.Context, sessionID, item string) (ipc.ReviewDecideResult, error) {
+	f.record("review.hello %s %s", sessionID, item)
+	return ipc.ReviewDecideResult{Item: item, Outcome: "accepted", Link: 3, Permission: "tasks-ask"}, nil
 }
 
 func (f fReview) ShowCode(_ context.Context, sessionID, item string) error {

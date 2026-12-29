@@ -93,6 +93,7 @@ func newClaudeAgent(t *testing.T, n *Node, chatID string, h *Human) (*mcpAgent, 
 		Version:      "e2e",
 		AgentSession: chatID,
 		WakeDir:      filepath.Join(n.Paths.Home, "wake"),
+		GOOS:         n.AgentOS,
 	})
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(ctx, st, nil)
@@ -126,10 +127,10 @@ func shareAndListen(t *testing.T, n *Node, m *mcpAgent, args map[string]any) (st
 		WakeToken string `json:"wake_token"`
 	}
 	m.decode("session_share", args, &out)
-	file, ok := strings.CutPrefix(out.Listener, "cravv-connect listen --wake-file ")
-	if !ok || out.WakeToken != "" {
+	if out.WakeToken != "" {
 		t.Fatalf("share returned %+v", out)
 	}
+	file := wakeFile(t, out.Listener)
 	return file, n.listenFile(file)
 }
 
@@ -194,7 +195,8 @@ func chatHubEndToEnd(t *testing.T, proto string) {
 	ma.call("check_inbox", nil)
 
 	// A task on the tasks-ask link: bob's human dismisses the form, so a
-	// code appears on bob's desktop; the human types it in the chat.
+	// code appears on bob's desktop, which the human types in the chat, or on
+	// Windows a Windows Hello prompt.
 	bl = b.listenFile(wakeB)
 	var created ipc.TaskCreateResult
 	ma.decode("create_task", map[string]any{"link": out.Link, "instructions": "HUB-SECRET-TASK sort the data"}, &created)
@@ -206,18 +208,10 @@ func chatHubEndToEnd(t *testing.T, proto string) {
 		t.Fatalf("an unapproved task reached the model: %q", text)
 	}
 	human.Answer(Dismiss("decline"))
-	text := mb.call("review_pending", nil)
-	item := "task-" + created.TaskID
-	code := b.Desktop.Code()
-	if !strings.Contains(text, "4-digit code") || strings.Contains(text, "HUB-SECRET-TASK") || len(code) != 4 {
-		t.Fatalf("review_pending %q code %q", text, code)
-	}
+	bl = b.listenFile(wakeB)
+	code := approveWithoutForm(t, mb, b, "task-"+created.TaskID, "HUB-SECRET-TASK sort the data")
 	if forms := human.Forms(); len(forms) != 2 || !strings.Contains(forms[1].Message, "HUB-SECRET-TASK sort the data") {
 		t.Fatalf("the human's form lacks the task: %+v", forms)
-	}
-	bl = b.listenFile(wakeB)
-	if text := mb.call("review_pending", map[string]any{"item": item, "decision": "accept", "code": code}); !strings.Contains(text, "approved") {
-		t.Fatalf("typed code %q", text)
 	}
 	r = Waited(t, bl, wait, "approved task")
 	if !strings.Contains(r.Stdout, "1 new task on link") {
@@ -247,6 +241,9 @@ func chatHubEndToEnd(t *testing.T, proto string) {
 		t.Fatalf("blocked again for the same item: %q", again)
 	}
 
+	if code == "" {
+		return // Windows has none
+	}
 	// The model never saw the confirmation code.
 	shown := regexp.MustCompile(`(^|[^0-9A-Za-z])` + code + `([^0-9A-Za-z]|$)`)
 	for _, s := range *bSeen {

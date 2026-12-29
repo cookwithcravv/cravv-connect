@@ -37,16 +37,29 @@ func TestUnavailableVerifierAlwaysFails(t *testing.T) {
 	}
 }
 
-func TestDefaultPAMService(t *testing.T) {
-	want := "login"
-	if runtime.GOOS == "darwin" {
-		want = "chkpasswd"
+// The default service is always one this OS allows, or a fresh config would
+// not load.
+func TestDefaultPAMServicePerOS(t *testing.T) {
+	want := map[string]string{"darwin": "chkpasswd", "windows": "windows"}[runtime.GOOS]
+	if want == "" {
+		want = "login"
 	}
 	if got := DefaultPAMService(); got != want {
 		t.Fatalf("DefaultPAMService() = %q, want %q", got, want)
 	}
+	if err := CheckPAMService(DefaultPAMService()); err != nil {
+		t.Fatalf("CheckPAMService(%q) = %v", DefaultPAMService(), err)
+	}
 	if DefaultVerifier() == nil {
 		t.Fatal("DefaultVerifier() returned nil")
+	}
+}
+
+// An empty password counts as a wrong one, so no caller can mistake it for
+// "could not check".
+func TestEmptyPasswordIsABadPassword(t *testing.T) {
+	if !errors.Is(ErrEmptyPassword, core.ErrBadPassword) {
+		t.Fatalf("ErrEmptyPassword = %v, want it to match core.ErrBadPassword", ErrEmptyPassword)
 	}
 }
 
@@ -67,6 +80,8 @@ func TestPAMServiceAllowlist(t *testing.T) {
 		allowed = []string{"chkpasswd", "checkpw"}
 	case "linux":
 		allowed = []string{"login", "system-auth"}
+	case "windows":
+		allowed = []string{"windows"}
 	}
 	for _, s := range allowed {
 		if !PAMServiceAllowed(s) {
@@ -102,7 +117,7 @@ func TestNewPAMRefusesServiceNotAllowed(t *testing.T) {
 		if !errors.Is(err, ErrUnavailable) {
 			t.Fatalf("NewPAM(%q).Verify = %v, want ErrUnavailable", s, err)
 		}
-		if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		if len(AllowedPAMServices()) > 0 {
 			if !errors.Is(err, ErrServiceNotAllowed) || !strings.Contains(err.Error(), "pam service not allowed") {
 				t.Fatalf("NewPAM(%q).Verify = %v, want a \"pam service not allowed\" error", s, err)
 			}
